@@ -14,7 +14,7 @@ def build():
     loader = re.compile(r'<script type="importmap">\s*(.*?)\s*</script>', re.S)
     source_map = json.loads(loader.search(html)[1])
     for name, source in source_map["imports"].items():
-        text = (ROOT / source).read_text(encoding="utf-8-sig")
+        text = (ROOT / source.split("?", 1)[0]).read_text(encoding="utf-8-sig")
         encoded = b64encode(text.encode("utf-8")).decode("ascii")
         source_map["imports"][name] = "data:text/javascript;base64," + encoded
 
