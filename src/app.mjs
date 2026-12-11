@@ -170,6 +170,52 @@ function updateDetailsOverflow() {
   more.hidden = !expanded && details.scrollHeight <= details.clientHeight + 1;
 }
 
+function renderProgramListing() {
+  const listing = byId("program-listing");
+  listing.hidden = !trace.program;
+  byId("program-cycle").hidden = !trace.program;
+  if (!trace.program) return;
+  const items = trace.code.map(({ address, assembly }) => {
+    const line = document.createElement("li");
+    line.append(textNode("code", hex(address, 3), "program-address"), textNode("code", assembly));
+    return line;
+  });
+  if (trace.replacement) {
+    const { address, assembly } = trace.replacement;
+    const line = document.createElement("li");
+    line.append(textNode("code", hex(address, 3), "program-address"),
+      textNode("code", assembly), textNode("span", "After replay", "program-address"));
+    items.push(line);
+  }
+  const instructions = byId("program-instructions");
+  instructions.replaceChildren(...items);
+  instructions.scrollTop = 0;
+}
+
+function renderProgramCycle(cycleSteps) {
+  const activities = new Set(["ALUOp", "Load destination", "WB_Sel", "WriteAddr", "AddrSel",
+    "MemRead / MemWrite", "Taken", "Next PC", "RESET.IN"]);
+  byId("program-cycle").replaceChildren(...stages.map(stage => {
+    const steps = cycleSteps.filter(step => step.key === stage.key);
+    const cell = document.createElement("div");
+    const label = textNode("dt", stage.key);
+    label.setAttribute("aria-label", stage.name);
+    label.style.color = stage.color;
+    const instructions = [...new Set(steps.map(step => step.instruction).filter(Boolean))];
+    const detail = textNode("dd", instructions.join(" / ") || "Idle");
+    cell.toggleAttribute("data-idle", !steps.length);
+    const notice = steps.find(step => step.hazard);
+    const forwarding = steps.find(step => Object.values(step.forwarding ?? {}).some(input => input.pin));
+    const notable = stage.key === "IF" ? steps[0] : steps.find(step => step.signals.some(([name]) => activities.has(name)));
+    const forwarded = forwarding && Object.entries(forwarding.forwarding)
+      .filter(([, input]) => input.pin).map(([operand, input]) => operand + " ← " + input.source).join(", ");
+    const note = notice?.title ?? forwarded ?? notable?.title ?? steps[0]?.title;
+    if (note) detail.append(textNode("small", note, "program-cycle-note"));
+    cell.append(label, detail);
+    return cell;
+  }));
+}
+
 function renderStep() {
   const step = trace.steps[current];
   const { start, end } = cycles[step.cycle - 1];
@@ -188,6 +234,7 @@ function renderStep() {
   updateDetailsOverflow();
 
   if (renderedCycle !== step.cycle) {
+    if (trace.program) renderProgramCycle(cycleSteps);
     const overlapping = cycleSteps.some(item => item.key !== step.key);
     eventButtons = cycleSteps.map((item, position) => {
       const button = textNode("button", "", "trace-step");
@@ -243,9 +290,7 @@ function selectTrace(name, variant = 0) {
   byId("instruction-encoding").hidden = Boolean(trace.program);
   byId("instruction-assembly").textContent = trace.name;
   byId("instruction-word").textContent = trace.program ? "" : hex(trace.instruction);
-  const summary = byId("program-summary");
-  summary.hidden = !trace.program;
-  summary.textContent = trace.summary ?? "";
+  renderProgramListing();
   byId("boundaries").classList.toggle("program-boundaries", Boolean(trace.program));
   byId("step-progress").max = trace.steps.length;
   buildTimeline();

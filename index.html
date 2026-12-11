@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Signal Workbench — Processor Simulation</title>
-<link rel="stylesheet" href="./styles.css?v=signal-flow-2">
+<link rel="stylesheet" href="./styles.css?v=hazard-examples-1">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=signal-flow-2",
-        "processor-diagram": "./src/schematic.mjs?v=signal-flow-2",
-        "processor-trace": "./src/trace.mjs?v=signal-flow-2",
-        "processor-programs": "./src/programs.mjs",
+        "processor-app": "./src/app.mjs?v=hazard-examples-1",
+        "processor-diagram": "./src/schematic.mjs?v=hazard-examples-1",
+        "processor-trace": "./src/trace.mjs?v=hazard-examples-1",
+        "processor-programs": "./src/programs.mjs?v=hazard-examples-1",
         "#processor-isa": "./src/isa.mjs",
         "#processor-examples": "./src/examples.mjs"
       }
@@ -37,7 +37,10 @@
           <strong id="instruction-assembly">ADD R3, R1, R2</strong>
           <code id="instruction-word">0x4B280000</code>
         </div>
-        <p id="program-summary" class="program-summary" hidden></p>
+        <section id="program-listing" class="program-listing" aria-labelledby="program-heading" hidden>
+          <h2 id="program-heading">Instructions</h2>
+          <ol id="program-instructions" aria-label="Fixed walkthrough instructions" tabindex="0"></ol>
+        </section>
       </div>
   </header>
   <div class="workspace" id="workspace" inert>
@@ -76,6 +79,7 @@
           </div>
           <nav class="cycle-timeline" id="cycle-timeline" aria-label="Jump to clock cycle"></nav>
         </div>
+        <dl id="program-cycle" class="program-cycle" aria-label="Selected clock cycle activity" hidden></dl>
         <div class="transport">
           <div class="transport-controls">
             <button type="button" id="play" class="play" aria-pressed="false">

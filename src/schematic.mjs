@@ -188,9 +188,9 @@ export class SchematicViewport {
       const transform = "matrix(" + [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(" ") + ")";
       const group = svgElement("g", { transform, class: "animated-route " + kind, "data-route": id, "data-phase": phase });
       const nativePath = source.getAttribute("d");
-      // The branch tees onto the shared wire before the last leg into the other mux pin.
+      // Trim shared-wire taps and the ReadAddrB overshoot without changing the SVG.
       const d = endAt ? nativePath.replace(/L [-.0-9]+ [-.0-9]+ L [-.0-9]+ [-.0-9]+$/, "L " + endAt.join(" ")) : nativePath;
-      if (endAt && d === nativePath) throw new Error("Shared forwarding path has no tap: " + id);
+      if (endAt && d === nativePath) throw new Error("Unable to trim the animated route: " + id);
       const line = svgElement("path", { d, class: "active-wire" });
       const head = svgElement("circle", { r: 0, class: "pulse-head" });
       const halo = svgElement("circle", { r: 0, class: "pulse-halo" });
@@ -211,7 +211,13 @@ export class SchematicViewport {
       if (label) {
         const isInstruction = route === instructionRoute;
         if (isInstruction) label.setAttribute("data-instruction-label", "");
-        label.textContent = [route.label, isInstruction ? instruction : ""].filter(Boolean).join(" · ");
+        const lines = isInstruction ? instruction.split(" · ") : [];
+        if (route.label) lines.push(route.label);
+        for (const line of lines) {
+          const span = svgElement("tspan", {});
+          span.textContent = line;
+          label.append(span);
+        }
         labelLayer.append(label);
       }
       this.pulses.push({ source: line, length: line.getTotalLength(), group, phase, halo, head, matrix, label });
@@ -249,20 +255,27 @@ export class SchematicViewport {
     const right = left + width;
     const bottom = top + height;
     if (point.x < left || point.x > right || point.y < top || point.y > bottom) return;
-    const half = Math.min(width / 2 - 2, size * (label.textContent.length * .31 + .4));
+    const lines = [...label.children];
+    const lineHeight = size * 1.21;
+    const labelHeight = lineHeight * lines.length;
+    const longest = Math.max(...lines.map(line => line.textContent.length));
+    const half = Math.min(width / 2 - 2, size * (longest * .31 + .4));
     const x = Math.max(left + half, Math.min(right - half, point.x));
     const gap = Math.max(radius * 1.2, size * .5);
-    let y = Math.max(top + size * 1.1, point.y - gap);
-    const overlaps = baseline => labels.some(box =>
-      Math.abs(box.y - baseline) < size * 1.25 && Math.abs(box.x - x) < box.half + half);
-    while (overlaps(y)) y += size * 1.3;
-    if (y > bottom - size * .3) return;
-    label.setAttribute("x", x);
+    let y = Math.max(top + size * 1.1, point.y - gap - lineHeight * (lines.length - 1));
+    const overlaps = baseline => labels.some(box => baseline < box.y + box.height &&
+      baseline + labelHeight > box.y && Math.abs(box.x - x) < box.half + half);
+    while (overlaps(y)) y += lineHeight;
+    if (y + lineHeight * (lines.length - 1) > bottom - size * .3) return;
     label.setAttribute("y", y);
     label.setAttribute("font-size", size);
     label.setAttribute("stroke-width", size * .36);
+    for (const [index, line] of lines.entries()) {
+      line.setAttribute("x", x);
+      line.setAttribute("dy", index ? lineHeight : 0);
+    }
     label.style.display = "";
-    labels.push({ x, y, half });
+    labels.push({ x, y, half, height: labelHeight });
   }
 
   focus(elements) {

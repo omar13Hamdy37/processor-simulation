@@ -153,7 +153,8 @@ function decode(state, next, events) {
   if (sel.srcB) {
     inputSignals.push(["RegBSel", mux(sel.regB, 1)], ["ReadAddrB", reg(srcB)], ["ReadDataB", hex(b)]);
     selectors.push(...data(sel.regB ? 80 : 68), ...control(313));
-    readAddresses.push(addressRoute(103, srcB));
+    // The SVG overshoots the ReadAddrB port and turns upward after the pin.
+    readAddresses.push({ ...addressRoute(103, srcB), endAt: [1916.6, 911.2] });
     inputCells.push(42, 44);
   }
   if (rd !== null) {
@@ -683,7 +684,7 @@ const specialStates = new Set(["RST_RD", "RST_LD", "INTR_PUSH", "INTR_VEC", "INT
 const emptySlots = { FD: null, DE1: null, E1E2: null, E2M: null, MWB: null };
 const empty = state => Object.keys(emptySlots).every(key => !state[key]);
 
-function programClock(state, next, events, irqPulse) {
+function programClock(state, next, events, irqPulse, stopAt) {
   if (specialStates.has(state.fsm)) {
     systemCycle(state, next, events);
     labelEvents(events, 0, state.fsm.startsWith("RST") ? "Reset" : "Hardware IRQ");
@@ -719,7 +720,7 @@ function programClock(state, next, events, irqPulse) {
       if (ports.length) stallLoadUse(state, next, events, ports);
       else if (canDecode && state.FD) runStage(state, next, events, "FD", decode);
       const idRedirect = Boolean(next.DE1?.ctl.jump);
-      if (next.fsm === "RUN" && !next.irqPending && !next.FD && !idRedirect) {
+      if (next.fsm === "RUN" && !next.irqPending && !next.FD && !idRedirect && state.pc !== stopAt) {
         const collision = next.memory !== state.memory && next.lastMemory.address === wordAddr(state.pc);
         if (collision) replayFetch(state, next, events);
         else fetch(state, next, events);
@@ -738,10 +739,10 @@ function programClock(state, next, events, irqPulse) {
   }
 }
 
-export function advanceProgramClock(state, irqPulse = false) {
+export function advanceProgramClock(state, irqPulse = false, stopAt) {
   const next = { ...state, ...emptySlots };
   const events = [];
-  programClock(state, next, events, irqPulse);
+  programClock(state, next, events, irqPulse, stopAt);
   return { next, events };
 }
 
@@ -760,9 +761,11 @@ export function createProgramTrace(program) {
   };
   const steps = [];
   let cycle = 0;
-  while (state.fsm !== "HALTED" || !empty(state)) {
-    if (++cycle > 128) throw new Error("Program did not halt within 128 cycles.");
-    const { next, events } = advanceProgramClock(state, cycle === program.irqCycle);
+  const finished = () => empty(state) && (state.fsm === "HALTED" ||
+    (state.fsm === "RUN" && !state.irqPending && state.pc === program.stopAt));
+  while (!finished()) {
+    if (++cycle > 128) throw new Error("Program did not finish within 128 cycles.");
+    const { next, events } = advanceProgramClock(state, cycle === program.irqCycle, program.stopAt);
     if (!events.length) throw new Error("The pipeline could not advance in cycle " + cycle + ".");
     for (const [index, item] of events.entries()) {
       const clockEdge = index === events.length - 1;
@@ -771,7 +774,7 @@ export function createProgramTrace(program) {
     state = next;
   }
   return {
-    name: program.name, summary: program.summary, program: true, opcode: "Program",
+    name: program.name, code: program.code, replacement: program.replacement, program: true, opcode: "Program",
     steps, cycles: cycle, final: state, activeRegisters: Array.from(registers.keys()),
     usesStack: true, usesInput: program.code.some(row => row.name === "IN"), usesOutput: true,
     showsShadow: Boolean(program.irqCycle || program.code.some(row => row.name === "INT" || row.name === "RTI")),

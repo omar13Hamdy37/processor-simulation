@@ -33,6 +33,7 @@ test("the full instruction arrives before any decode branch and the register mux
   ordered(inputs, 313, 103);
   assert.equal(route(inputs, normal(100)).label, "R1");
   assert.equal(route(inputs, normal(103)).label, "R2");
+  assert.deepEqual(route(inputs, normal(103)).endAt, [1916.6, 911.2]);
   assert.equal(route(find(add, "Latch inputs in D/E1"), normal(106)).label, "R3");
 });
 
@@ -70,5 +71,5 @@ test("overlapping stages identify their own instruction and both SWAP destinatio
   const irq = createProgramTrace(programs.irq);
   assert.equal(find(irq, "Read the reset vector").instruction, "Reset");
   assert.equal(find(irq, "Enter the IRQ handler").instruction, "Hardware IRQ");
-  assert.ok(irq.steps.some(step => step.instruction === "HLT @ 0x017"));
+  assert.ok(irq.steps.some(step => step.instruction === "HLT @ 0x014"));
 });

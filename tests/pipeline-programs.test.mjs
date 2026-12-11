@@ -11,12 +11,18 @@ const forwardingAt = (trace, address) => trace.steps.find(step => step.forwardin
 const accessEdges = trace => clockEdges(trace).filter(step => step.before.lastMemory !== step.after.lastMemory);
 const original = number => "NmHi5bf_lsRqVBC_j_y9-" + number;
 
-test("each preset finishes at HLT and every highlighted path is mapped", async () => {
+test("each fixed preset drains or halts and every highlighted path is mapped", async () => {
   const source = JSON.parse(await readFile(new URL("../assets/schematic-inventory.json", import.meta.url), "utf8"));
   assert.equal(Object.keys(programs).length, 10);
   for (const [id, program] of Object.entries(programs)) {
     const trace = createProgramTrace(program);
-    assert.equal(trace.final.fsm, "HALTED", id);
+    assert.equal(trace.final.fsm, program.stopAt === undefined ? "HALTED" : "RUN", id);
+    assert.ok(trace.code.every(row => row.assembly?.startsWith(row.name)), id);
+    if (program.stopAt !== undefined) {
+      assert.equal(trace.final.pc, program.stopAt, id);
+      assert.ok(!trace.steps.some(step => step.instruction?.endsWith(" @ 0x" +
+        program.stopAt.toString(16).toUpperCase().padStart(3, "0"))), id);
+    }
     assert.equal(clockEdges(trace).length, trace.cycles, id);
     assert.ok(["FD", "DE1", "E1E2", "E2M", "MWB"].every(slot => !trace.final[slot]), id);
     for (const step of trace.steps) {
@@ -51,15 +57,22 @@ test("newest matching EX2 producer wins, operands forward separately, and WB byp
 test("LDD and POP hold for exactly one cycle before MEM forwarding", () => {
   for (const [id, value, address] of [["ldd", 0x25, 0x21], ["pop", 0x2a, 0xfff]]) {
     const trace = run(id);
+    assert.deepEqual(trace.code.map(row => row.assembly), [
+      id === "ldd" ? "LDD R1, 0(R4)" : "POP R1",
+      "ADD R3, R1, R2",
+    ]);
+    assert.equal(trace.cycles, 8, id);
     const stalls = trace.steps.filter(step => step.hazard === "load-use");
     assert.equal(stalls.length, 1, id);
     const stall = stalls[0];
+    assert.equal(stall.cycle, 3, id);
     const end = clockEdges(trace).find(step => step.cycle === stall.cycle).after;
     assert.equal(end.pc, stall.before.pc, id);
     assert.deepEqual(end.FD, stall.before.FD, id);
     assert.equal(end.DE1, null, id);
     assert.equal(end.E1E2.pc, 0x10, id);
-    assert.equal(trace.final.registers[4], value + 7, id);
+    assert.equal(trace.final.registers[1], value, id);
+    assert.equal(trace.final.registers[3], value + 7, id);
     const forwarded = forwardingAt(trace, 0x11);
     assert.equal(forwarded.cycle, stall.cycle + 2, id);
     assert.deepEqual([forwarded.forwarding.A.pin, forwarded.forwarding.A.value, forwarded.before.E2M.request.address], [2, value, address], id);
@@ -73,16 +86,16 @@ test("taken branch flushes pending OUT and STD while fall-through executes them"
   assert.equal(cut.before.DE1.name, "OUT");
   assert.equal(cut.before.FD.name, "STD");
   assert.deepEqual(cut.slotActions, { FD: "flushed", DE1: "flushed" });
-  assert.equal(cut.after.pc, 0x16);
+  assert.equal(cut.after.pc, 0x14);
   assert.equal(cut.after.DE1, null);
   assert.equal(cut.after.E1E2, null);
   assert.equal(taken.final.output, 0);
   assert.equal(taken.final.memory[0x21], 0);
-  assert.equal(taken.final.registers[5], 0x42);
+  assert.equal(taken.final.pc, 0x15);
   assert.equal(fall.steps.some(step => step.hazard === "branch-flush"), false);
   assert.equal(fall.final.output, 7);
   assert.equal(fall.final.memory[0x21], 7);
-  assert.equal(fall.final.registers[5], 0x99);
+  assert.equal(fall.final.pc, 0x15);
 });
 
 test("same-address collision commits Port B and replays Port A without reissuing F/D", () => {
@@ -101,6 +114,7 @@ test("same-address collision commits Port B and replays Port A without reissuing
   assert.equal(trace.final.memory[0x13], 0x95000042);
   assert.equal(trace.final.registers[5], 0x42);
   assert.equal(trace.final.registers[6], 1);
+  assert.equal(trace.replacement.assembly, "LDM R5, 0x0042");
 });
 
 test("SWAP ignores only its paired micro-op and forwards both swapped operands", () => {
@@ -127,7 +141,7 @@ test("software INT pushes its sequential link and RTI restores the stack and fla
   assert.equal(pop.after.flags.C, 0);
   assert.equal(trace.final.sp, 0xfff);
   assert.equal(trace.final.registers[5], 0x42);
-  assert.equal(trace.final.pc, 0x13);
+  assert.equal(trace.final.pc, 0x12);
 });
 
 test("reset loads vector 0 and hardware IRQ drains before pushing the resolved PC", () => {
@@ -138,16 +152,16 @@ test("reset loads vector 0 and hardware IRQ drains before pushing the resolved P
   assert.equal(clockEdges(trace)[1].after.pc, 0x10);
   const branch = trace.steps.find(step => step.hazard === "branch-flush");
   assert.equal(branch.before.irqPending, true);
-  assert.equal(branch.after.pc, 0x16);
+  assert.equal(branch.after.pc, 0x14);
   assert.ok(push.cycle > branch.cycle);
   assert.ok(["FD", "DE1", "E1E2", "E2M", "MWB"].every(slot => !push.before[slot]));
-  assert.deepEqual(push.after.lastMemory, { action: "write", address: 0xfff, value: 0x16 });
+  assert.deepEqual(push.after.lastMemory, { action: "write", address: 0xfff, value: 0x14 });
   assert.deepEqual(vector.after.lastMemory, { action: "read", address: 1, value: 0x30 });
   assert.equal(vector.cycle, push.cycle + 1);
-  assert.equal(pop.after.lastMemory.value, 0x16);
+  assert.equal(pop.after.lastMemory.value, 0x14);
   assert.equal(trace.final.irqPending, false);
   assert.equal(trace.final.registers[6], 1);
-  assert.equal(trace.final.registers[5], 0x42);
+  assert.equal(trace.final.pc, 0x15);
   assert.equal(trace.final.sp, 0xfff);
   assert.equal(trace.final.output, 0);
 });
@@ -185,6 +199,6 @@ test("a younger direct jump loses to an older taken branch", () => {
   });
   const redirect = trace.steps.find(step => step.hazard === "branch-flush");
   assert.equal(redirect.before.FD.name, "JMP");
-  assert.equal(redirect.after.pc, 0x16);
-  assert.equal(trace.final.registers[5], 0x42);
+  assert.equal(redirect.after.pc, 0x14);
+  assert.equal(trace.final.pc, 0x15);
 });
