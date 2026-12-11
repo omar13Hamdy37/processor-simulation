@@ -227,7 +227,6 @@ function selectTrace(name, variant = 0) {
   summary.textContent = trace.summary ?? "";
   byId("boundaries").classList.toggle("program-boundaries", Boolean(trace.program));
   byId("step-progress").max = trace.steps.length;
-  byId("follow").checked = true;
   buildTimeline();
   seek(0);
 }
