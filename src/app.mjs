@@ -163,6 +163,13 @@ function renderTimeline(cycleNumber) {
   else if (tick.right > strip.right - 4) timeline.scrollLeft += tick.right - strip.right + 4;
 }
 
+function updateDetailsOverflow() {
+  const details = byId("step-detail");
+  const more = byId("step-more");
+  const expanded = details.hasAttribute("data-expanded");
+  more.hidden = !expanded && details.scrollHeight <= details.clientHeight + 1;
+}
+
 function renderStep() {
   const step = trace.steps[current];
   const { start, end } = cycles[step.cycle - 1];
@@ -170,16 +177,26 @@ function renderStep() {
   renderTimeline(step.cycle);
   byId("step-heading").textContent = step.title;
   byId("step-description").textContent = step.detail;
+  const showInstruction = trace.program || trace.opcode === "SWAP";
+  const operation = byId("step-operation");
+  operation.textContent = showInstruction ? step.instruction ?? "" : "";
+  operation.hidden = !operation.textContent;
   byId("step-location").textContent = step.key + " · " + (current - start + 1) + " of " + cycleSteps.length;
   byId("step-count").textContent = "Signal " + (current + 1) + " / " + trace.steps.length;
   byId("signals").replaceChildren(...step.signals.flatMap(([label, value]) => [textNode("dt", label), textNode("dd", value)]));
+  byId("step-detail").scrollTop = 0;
+  updateDetailsOverflow();
 
   if (renderedCycle !== step.cycle) {
     const overlapping = cycleSteps.some(item => item.key !== step.key);
     eventButtons = cycleSteps.map((item, position) => {
       const button = textNode("button", "", "trace-step");
       button.type = "button";
-      button.append(textNode("span", overlapping ? item.key : String(position + 1), "trace-step-key"), textNode("span", item.title));
+      const content = textNode("span", item.title);
+      if (showInstruction && item.instruction && item.instruction !== cycleSteps[position - 1]?.instruction) {
+        content.append(textNode("small", item.instruction, "trace-step-instruction"));
+      }
+      button.append(textNode("span", overlapping ? item.key : String(position + 1), "trace-step-key"), content);
       button.addEventListener("click", () => seek(start + position, true));
       return button;
     });
@@ -202,9 +219,13 @@ function renderStep() {
   byId("previous").disabled = current === 0;
   byId("next").disabled = finished();
   byId("next-cycle").disabled = finished();
-  viewport.showStep(step, byId("follow").checked);
+  showSchematicStep(step);
   updateZoom();
   updateProgress();
+}
+
+function showSchematicStep(step = trace.steps[current]) {
+  viewport.showStep(step, byId("follow").checked, trace.program || trace.opcode === "SWAP" ? step.instruction : "");
 }
 
 function seek(index, completed = false) {
@@ -235,7 +256,8 @@ function tick(time) {
   if (!running) return;
   const elapsed = previousTime === undefined ? 0 : Math.min(100, time - previousTime);
   previousTime = time;
-  fraction = Math.min(1, fraction + elapsed * Number(byId("speed").value) / duration);
+  const stepDuration = duration + (trace.steps[current].phases - 1) * 600;
+  fraction = Math.min(1, fraction + elapsed * Number(byId("speed").value) / stepDuration);
   updateProgress();
   if (fraction === 1) {
     if (finished()) {
@@ -285,7 +307,7 @@ function setupControls() {
     event.currentTarget.setAttribute("aria-pressed", String(expanded));
     event.currentTarget.textContent = expanded ? "Restore layout" : "Expand schematic";
     if (byId("follow").checked) {
-      viewport.showStep(trace.steps[current], true);
+      showSchematicStep();
       updateZoom();
       updateProgress();
     }
@@ -342,9 +364,20 @@ function setupControls() {
     cycle.button.focus({ preventScroll: true });
   });
   byId("restart").addEventListener("click", () => seek(0));
+  byId("step-more").addEventListener("click", event => {
+    const details = byId("step-detail");
+    const expanded = details.toggleAttribute("data-expanded");
+    details.tabIndex = expanded ? 0 : -1;
+    if (!expanded) details.scrollTop = 0;
+    event.currentTarget.setAttribute("aria-expanded", String(expanded));
+    event.currentTarget.textContent = expanded ? "See less" : "See more";
+    if (expanded) details.focus({ preventScroll: true });
+    updateDetailsOverflow();
+  });
+  new ResizeObserver(updateDetailsOverflow).observe(byId("step-detail"));
   byId("follow").addEventListener("change", () => {
     if (!byId("follow").checked) return;
-    viewport.showStep(trace.steps[current], true);
+    showSchematicStep();
     updateProgress();
     updateZoom();
   });

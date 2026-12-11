@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Signal Workbench — Processor Simulation</title>
-<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./styles.css?v=signal-flow-2">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=3c55dc6",
-        "processor-diagram": "./src/schematic.mjs",
-        "processor-trace": "./src/trace.mjs",
+        "processor-app": "./src/app.mjs?v=signal-flow-2",
+        "processor-diagram": "./src/schematic.mjs?v=signal-flow-2",
+        "processor-trace": "./src/trace.mjs?v=signal-flow-2",
         "processor-programs": "./src/programs.mjs",
         "#processor-isa": "./src/isa.mjs",
         "#processor-examples": "./src/examples.mjs"
@@ -107,14 +107,20 @@
         </div>
       </section>
             <aside class="inspect" aria-labelledby="inspector-heading">
-          <div class="inspect-header">
-            <h2 id="inspector-heading">Signal inspector</h2>
-            <p class="step-location" id="step-location"></p>
-          </div>
-          <div class="step-detail">
-            <h3 id="step-heading"></h3>
-            <p class="step-description" id="step-description"></p>
-            <dl class="signals" id="signals" aria-label="Values on active signals"></dl>
+          <div class="inspect-current">
+            <div class="inspect-header">
+              <h2 id="inspector-heading">Signal inspector</h2>
+              <p class="step-location" id="step-location"></p>
+            </div>
+            <div class="step-detail" id="step-detail">
+              <p class="step-operation" id="step-operation" hidden></p>
+              <h3 id="step-heading"></h3>
+              <p class="step-description" id="step-description"></p>
+              <dl class="signals" id="signals" aria-label="Values on active signals"></dl>
+            </div>
+            <div class="inspect-more">
+              <button id="step-more" type="button" aria-controls="step-detail" aria-expanded="false" hidden>See more</button>
+            </div>
           </div>
           <div class="cycle-detail">
             <h3>Signals this cycle</h3>

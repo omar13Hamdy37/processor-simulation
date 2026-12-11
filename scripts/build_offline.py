@@ -34,7 +34,8 @@ def build():
     }
     data = json.dumps(assets, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c")
     html = loader.sub(lambda _: '<script type="importmap">' + json.dumps(source_map) + "</script>", html, count=1)
-    html = html.replace('<link rel="stylesheet" href="./styles.css">', "<style>\n" + css + "\n</style>", 1)
+    stylesheet = r'<link rel="stylesheet" href="\./styles\.css(?:\?[^"]*)?">'
+    html = re.sub(stylesheet, lambda _: "<style>\n" + css + "\n</style>", html, count=1)
     html = html.replace("<!-- embedded-schematic -->", '<script type="application/json" id="schematic-assets">' + data + "</script>", 1)
     target = ROOT / "Processor-Simulation.html"
     target.write_text(html, encoding="utf-8", newline="\n")

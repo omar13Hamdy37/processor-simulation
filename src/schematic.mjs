@@ -162,9 +162,13 @@ export class SchematicViewport {
         node.getBBox().width && node.getBBox().height);
   }
 
-  showStep(step, follow) {
+  showStep(step, follow, instruction = "") {
     this.overlay.replaceChildren();
     this.pulses = [];
+    this.phases = step.phases;
+    const labelLayer = svgElement("g", { "data-wire-labels": "" });
+    const instructionRoute = instruction && (step.routes.find(route => route.phase === 0 && route.kind === "data" && !route.label) ??
+      step.routes.find(route => route.phase === 0 && !route.label) ?? step.routes[0]);
     const subjects = [];
     for (const id of step.cells) {
       const shapes = this.cellGraphics(this.elementFor(id));
@@ -177,11 +181,12 @@ export class SchematicViewport {
       });
       this.overlay.append(outline);
     }
-    for (const { id, kind, endAt } of step.routes) {
+    for (const route of step.routes) {
+      const { id, kind, endAt, phase } = route;
       const source = this.elementFor(id, true);
       const matrix = this.relativeMatrix(source);
       const transform = "matrix(" + [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(" ") + ")";
-      const group = svgElement("g", { transform, class: "animated-route " + kind, "data-route": id });
+      const group = svgElement("g", { transform, class: "animated-route " + kind, "data-route": id, "data-phase": phase });
       const nativePath = source.getAttribute("d");
       // The branch tees onto the shared wire before the last leg into the other mux pin.
       const d = endAt ? nativePath.replace(/L [-.0-9]+ [-.0-9]+ L [-.0-9]+ [-.0-9]+$/, "L " + endAt.join(" ")) : nativePath;
@@ -201,21 +206,63 @@ export class SchematicViewport {
       }
       this.overlay.append(group);
       subjects.push(line);
-      this.pulses.push({ source: line, length: line.getTotalLength(), halo, head });
+      const label = route.label || route === instructionRoute ?
+        svgElement("text", { class: "wire-label", "text-anchor": "middle", "data-wire-label": id }) : null;
+      if (label) {
+        const isInstruction = route === instructionRoute;
+        if (isInstruction) label.setAttribute("data-instruction-label", "");
+        label.textContent = [route.label, isInstruction ? instruction : ""].filter(Boolean).join(" · ");
+        labelLayer.append(label);
+      }
+      this.pulses.push({ source: line, length: line.getTotalLength(), group, phase, halo, head, matrix, label });
     }
+    this.overlay.append(labelLayer);
     if (follow && subjects.length) this.focus(subjects);
   }
 
   movePulses(progress) {
     const radius = Math.max(4, Math.min(19, this.box[2] / 235));
-    for (const { source, length, head, halo } of this.pulses) {
-      const point = source.getPointAtLength(length * progress);
+    const time = progress * this.phases;
+    const fontSize = this.pulses.some(pulse => pulse.label) ? 12 / this.svg.getScreenCTM().a : 0;
+    const labels = [];
+    for (const { source, length, group, phase, head, halo, matrix, label } of this.pulses) {
+      const active = time >= phase;
+      group.style.display = active ? "" : "none";
+      if (label) label.style.display = "none";
+      if (!active) continue;
+      const localProgress = Math.min(1, time - phase);
+      const point = source.getPointAtLength(length * localProgress);
       for (const [dot, size] of [[halo, radius * 1.9], [head, radius * 0.78]]) {
         dot.setAttribute("cx", point.x);
         dot.setAttribute("cy", point.y);
         dot.setAttribute("r", size);
       }
+      if (label) {
+        const anchor = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+        this.placeLabel(label, anchor, fontSize, radius, labels);
+      }
     }
+  }
+
+  placeLabel(label, point, size, radius, labels) {
+    const [left, top, width, height] = this.box;
+    const right = left + width;
+    const bottom = top + height;
+    if (point.x < left || point.x > right || point.y < top || point.y > bottom) return;
+    const half = Math.min(width / 2 - 2, size * (label.textContent.length * .31 + .4));
+    const x = Math.max(left + half, Math.min(right - half, point.x));
+    const gap = Math.max(radius * 1.2, size * .5);
+    let y = Math.max(top + size * 1.1, point.y - gap);
+    const overlaps = baseline => labels.some(box =>
+      Math.abs(box.y - baseline) < size * 1.25 && Math.abs(box.x - x) < box.half + half);
+    while (overlaps(y)) y += size * 1.3;
+    if (y > bottom - size * .3) return;
+    label.setAttribute("x", x);
+    label.setAttribute("y", y);
+    label.setAttribute("font-size", size);
+    label.setAttribute("stroke-width", size * .36);
+    label.style.display = "";
+    labels.push({ x, y, half });
   }
 
   focus(elements) {
