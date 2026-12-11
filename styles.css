@@ -199,12 +199,26 @@ button:disabled:hover { background: transparent; }
 .state-readout [data-changed] dt { color: inherit; }
 .pipeline-state h3 { margin-bottom: 6px; color: var(--quiet); }
 .boundaries { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
-.boundaries > span { min-width: 0; padding: 7px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--quiet); font: .77rem var(--mono); }
+.register-toggle { position: relative; min-width: 0; min-height: 44px; padding: 8px 23px 8px 8px; text-align: left; color: var(--quiet); font: .77rem/1.35 var(--mono); }
+.register-toggle::after { content: ""; position: absolute; inset: 12px 9px auto auto; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
+.register-toggle[aria-expanded="true"]::after { transform: translateY(3px) rotate(225deg); }
 .boundaries small { display: block; margin-top: 3px; overflow-wrap: anywhere; }
 .boundaries .occupied { color: var(--accent); background: var(--selected); }
+.boundaries .register-toggle:hover { background: var(--raised); }
 .boundaries [data-action="held"] { border-color: #b68356; }
 .boundaries [data-action="bubble"] { border-style: dashed; border-color: #9d83cf; }
 .boundaries [data-action="flushed"] { border-color: #bc7480; }
+.boundaries [aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.register-detail { width: min(100%, 620px); margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.register-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
+.register-header h4 { margin: 0; font-size: 1rem; }
+#register-time, .register-status { color: var(--quiet); font: .77rem/1.4 var(--mono); }
+.register-status { margin-top: 4px; overflow-wrap: anywhere; }
+.register-fields { margin-top: 10px; font-size: .81rem; }
+.register-fields > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.register-fields dt, .register-fields dd { font-family: var(--mono); overflow-wrap: anywhere; }
+.register-fields dd { text-align: right; }
+.register-fields small { display: block; margin-top: 2px; color: var(--quiet); font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; }
 
 .expanded .command-deck { grid-template-columns: minmax(0, 1fr); grid-template-areas: "diagram" "clock"; }
 .expanded .command-deck > :is(.stages, .inspect) { display: none; }
@@ -238,5 +252,5 @@ button:disabled:hover { background: transparent; }
   #restart { width: 35px; }
   .clock-strip { grid-template-columns: minmax(0, 1fr); }
   .clock-title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .boundaries.program-boundaries { grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); }
+  .boundaries { grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); }
 }

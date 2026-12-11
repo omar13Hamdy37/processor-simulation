@@ -43,6 +43,59 @@ const znc = flags => [flags.Z, flags.N, flags.C].join(" / ");
 const wordAddr = value => value & 0xfff;
 const packedWB = ctrl => bits(ctrl, 2);
 
+export const pipelineRegisters = [
+  { key: "FD", label: "F/D" },
+  { key: "DE1", label: "D/E1" },
+  { key: "E1E2", label: "E1/E2" },
+  { key: "E2M", label: "E2/M" },
+  { key: "MWB", label: "M/WB" },
+];
+
+const fieldHex = (value, digits) => value == null ? "—" : hex(value, digits);
+const fieldBits = (value, width) => value == null ? "—" : "0b" + bits(value, width);
+const registerField = value => value == null ? "—" : reg(value) + " (" + fieldBits(value, 3) + ")";
+
+function pipelineFlags({ flags, shiftZero }) {
+  if (flags?.Z === undefined) return "—";
+  return [flags.Z, flags.N, flags.C ?? "–", Number(shiftZero)].join("");
+}
+
+const pipelineFields = {
+  FD: slot => [["instr[31:0]", fieldHex(slot.word)]],
+  DE1: slot => [
+    ["Ctrl[31:0]", fieldHex(slot.ctrl)],
+    ["OpA[31:0]", fieldHex(slot.a)],
+    ["OpB[31:0]", fieldHex(slot.b)],
+    ["Imm[15:0]", fieldHex(slot.imm, 4)],
+    ["SrcA[2:0]", registerField(slot.srcA)],
+    ["SrcB[2:0]", registerField(slot.srcB)],
+    ["Rdst[2:0]", registerField(slot.rd)],
+  ],
+  E1E2: slot => [
+    ["Ctrl[21:0]", fieldHex(slot.ctrl, 6)],
+    ["DataA[31:0]", fieldHex(slot.dataA)],
+    ["Result[31:0]", fieldHex(slot.result)],
+    ["Imm[15:0]", fieldHex(slot.imm, 4)],
+    ["Flags[3:0]", pipelineFlags(slot), "Z, N, C, ShiftZero"],
+    ["Rdst[2:0]", registerField(slot.rd)],
+  ],
+  E2M: slot => [
+    ["Ctrl[5:0]", fieldBits(slot.ctrl, 6)],
+    ["Result[31:0]", fieldHex(slot.result)],
+    ["Rdst[2:0]", registerField(slot.rd)],
+  ],
+  MWB: slot => [
+    ["Ctrl[1:0]", fieldBits(slot.ctrl, 2)],
+    ["Result[31:0]", fieldHex(slot.result)],
+    ["dout_B[31:0]", fieldHex(slot.ctl?.ram === "read" ? slot.request?.value : null)],
+    ["Rdst[2:0]", registerField(slot.rd)],
+  ],
+};
+
+export function pipelineRegisterFields(key, slot) {
+  return [["Valid", slot ? "1" : "0"], ...pipelineFields[key](slot ?? {})];
+}
+
 function resultRegister(slot) {
   // Pass A and Pass B preserve the operand through the ALU.
   if (slot.ctl.alu === 6) return slot.srcA;
@@ -65,7 +118,7 @@ function labelEvents(events, start, label) {
   for (let index = start; index < events.length; index++) events[index].instruction = label;
 }
 
-function instructionLabel(slot, fetching = false) {
+export function instructionLabel(slot, fetching = false) {
   const suffix = " @ " + hex(wordAddr(slot.pc), 3);
   if (slot.name === "SWAP" && !fetching) {
     const second = slot.ctl?.swap2 ?? slot.secondSwap;

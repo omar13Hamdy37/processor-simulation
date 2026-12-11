@@ -1,4 +1,6 @@
-import { createProgramTrace, createTrace, examples, stages } from "processor-trace";
+import {
+  createProgramTrace, createTrace, examples, instructionLabel, pipelineRegisterFields, pipelineRegisters, stages,
+} from "processor-trace";
 import { programs } from "processor-programs";
 import { SchematicViewport } from "processor-diagram";
 
@@ -7,6 +9,7 @@ const hex = (value, digits = 8) => "0x" + value.toString(16).toUpperCase().padSt
 const duration = 1680;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const stageButtons = [];
+const registerButtons = new Map();
 const traces = new Map();
 let trace;
 let viewport;
@@ -21,6 +24,7 @@ let renderedCycle;
 let eventButtons = [];
 let cycles = [];
 let currentCycle;
+let openRegister;
 
 function textNode(tag, text, className) {
   const node = document.createElement(tag);
@@ -73,6 +77,43 @@ function stateValues(state) {
   return values;
 }
 
+function pipelineStatus(key, state, step, committed) {
+  const slot = state[key];
+  const action = step.slotActions?.[key];
+  const instruction = slot ? instructionLabel(slot, key === "FD" && !slot.secondSwap) : "";
+  if (action === "flushed") return committed ? "Flushed" : "Flush pending · " + instruction;
+  if (action === "bubble") return committed ? "Bubble" : ["Bubble pending", instruction].filter(Boolean).join(" · ");
+  if (action === "held" && slot) return "Held · " + instruction;
+  return instruction || "Empty";
+}
+
+function renderRegisterFields(state, step, committed) {
+  const panel = byId("register-detail");
+  panel.hidden = !openRegister;
+  if (!openRegister) return;
+  const { key, label } = openRegister;
+  byId("register-heading").textContent = label + " fields";
+  byId("register-time").textContent = "Cycle " + step.cycle + (committed ? " · after edge" : " · before edge");
+  byId("register-status").textContent = pipelineStatus(key, state, step, committed);
+  byId("register-fields").replaceChildren(...pipelineRegisterFields(key, state[key]).map(([name, value, hint]) => {
+    const row = document.createElement("div");
+    const field = textNode("dt", name);
+    if (hint) field.append(textNode("small", hint));
+    row.append(field, textNode("dd", value));
+    return row;
+  }));
+}
+
+function updatePipelineRegisters(state, step, committed) {
+  for (const { key } of pipelineRegisters) {
+    const badge = registerButtons.get(key);
+    badge.classList.toggle("occupied", Boolean(state[key]));
+    badge.dataset.action = step.slotActions?.[key] ?? "";
+    badge.querySelector("small").textContent = pipelineStatus(key, state, step, committed);
+  }
+  renderRegisterFields(state, step, committed);
+}
+
 function updateState(state, step) {
   if (state === lastSnapshot && step === lastStep) return;
   lastSnapshot = state;
@@ -99,20 +140,7 @@ function updateState(state, step) {
     output.textContent = value;
     markChange(output.parentElement, committed ? step.before.flags[flag] : value, value);
   }
-  for (const [slot, key, label] of [["fd", "FD", "F/D"], ["de1", "DE1", "D/E1"], ["e1e2", "E1E2", "E1/E2"], ["e2m", "E2M", "E2/M"], ["mwb", "MWB", "M/WB"]]) {
-    const badge = byId("slot-" + slot);
-    const action = step.slotActions?.[key];
-    const occupied = action === "flushed" ? step.before[key] : state[key];
-    const suffix = occupied?.ctl?.swap1 ? " µ1" : occupied?.ctl?.swap2 ? " µ2" : occupied?.intSecond ? " vector" : "";
-    const status = occupied ? occupied.name + suffix + " @" + hex(occupied.pc & 0xfff, 3) : "Empty";
-    badge.classList.toggle("occupied", Boolean(occupied));
-    badge.dataset.action = action ?? "";
-    badge.setAttribute("aria-label", label + " " + status + (action ? " " + action : ""));
-    badge.replaceChildren(textNode("strong", label));
-    if (trace.program || action) {
-      badge.append(textNode("small", (action ? action + " · " : "") + status));
-    }
-  }
+  updatePipelineRegisters(state, step, committed);
 }
 
 function updateProgress() {
@@ -287,7 +315,6 @@ function selectTrace(name, variant = 0) {
   byId("instruction-assembly").textContent = trace.name;
   byId("instruction-word").textContent = trace.program ? "" : hex(trace.instruction);
   renderProgramListing();
-  byId("boundaries").classList.toggle("program-boundaries", Boolean(trace.program));
   byId("step-progress").max = trace.steps.length;
   buildTimeline();
   seek(0);
@@ -386,6 +413,25 @@ function setupControls() {
     stageButtons.push(button);
   }
   byId("stages").append(...stageButtons);
+  for (const register of pipelineRegisters) {
+    const { key, label } = register;
+    const button = textNode("button", "", "register-toggle");
+    button.type = "button";
+    button.id = "slot-" + key.toLowerCase();
+    button.setAttribute("aria-controls", "register-detail");
+    button.setAttribute("aria-expanded", "false");
+    button.append(textNode("strong", label), textNode("small", "Empty"));
+    button.addEventListener("click", () => {
+      const previous = openRegister;
+      if (previous) registerButtons.get(previous.key).setAttribute("aria-expanded", "false");
+      openRegister = previous === register ? undefined : register;
+      if (openRegister) button.setAttribute("aria-expanded", "true");
+      renderRegisterFields(lastSnapshot, lastStep, lastStep.clockEdge && fraction === 1);
+      if (openRegister) byId("register-heading").scrollIntoView({ block: "nearest" });
+    });
+    registerButtons.set(key, button);
+    byId("boundaries").append(button);
+  }
   byId("play").addEventListener("click", play);
   byId("previous").addEventListener("click", () => seek(current - 1, true));
   byId("next").addEventListener("click", () => seek(current + 1, true));
