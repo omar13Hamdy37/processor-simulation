@@ -225,7 +225,8 @@ function renderStep() {
   byId("step-description").textContent = step.detail;
   const showInstruction = trace.program || trace.opcode === "SWAP";
   const operation = byId("step-operation");
-  operation.textContent = showInstruction ? step.instruction ?? "" : "";
+  byId("diagram-stage-name").textContent = step.key + " " + step.name;
+  operation.textContent = step.instruction ?? "";
   operation.hidden = !operation.textContent;
   byId("step-location").textContent = step.key + " · " + (current - start + 1) + " of " + cycleSteps.length;
   byId("step-count").textContent = "Signal " + (current + 1) + " / " + trace.steps.length;
@@ -272,7 +273,7 @@ function renderStep() {
 }
 
 function showSchematicStep(step = trace.steps[current]) {
-  viewport.showStep(step, byId("follow").checked, trace.program || trace.opcode === "SWAP" ? step.instruction : "");
+  viewport.showStep(step, byId("follow").checked);
 }
 
 function seek(index, completed = false) {

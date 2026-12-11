@@ -162,13 +162,11 @@ export class SchematicViewport {
         node.getBBox().width && node.getBBox().height);
   }
 
-  showStep(step, follow, instruction = "") {
+  showStep(step, follow) {
     this.overlay.replaceChildren();
     this.pulses = [];
     this.phases = step.phases;
     const labelLayer = svgElement("g", { "data-wire-labels": "" });
-    const instructionRoute = instruction && (step.routes.find(route => route.phase === 0 && route.kind === "data" && !route.label) ??
-      step.routes.find(route => route.phase === 0 && !route.label) ?? step.routes[0]);
     const subjects = [];
     for (const id of step.cells) {
       const shapes = this.cellGraphics(this.elementFor(id));
@@ -206,18 +204,10 @@ export class SchematicViewport {
       }
       this.overlay.append(group);
       subjects.push(line);
-      const label = route.label || route === instructionRoute ?
+      const label = route.label ?
         svgElement("text", { class: "wire-label", "text-anchor": "middle", "data-wire-label": id }) : null;
       if (label) {
-        const isInstruction = route === instructionRoute;
-        if (isInstruction) label.setAttribute("data-instruction-label", "");
-        const lines = isInstruction ? instruction.split(" · ") : [];
-        if (route.label) lines.push(route.label);
-        for (const line of lines) {
-          const span = svgElement("tspan", {});
-          span.textContent = line;
-          label.append(span);
-        }
+        label.textContent = route.label;
         labelLayer.append(label);
       }
       this.pulses.push({ source: line, length: line.getTotalLength(), group, phase, halo, head, matrix, label });
@@ -255,27 +245,21 @@ export class SchematicViewport {
     const right = left + width;
     const bottom = top + height;
     if (point.x < left || point.x > right || point.y < top || point.y > bottom) return;
-    const lines = [...label.children];
     const lineHeight = size * 1.21;
-    const labelHeight = lineHeight * lines.length;
-    const longest = Math.max(...lines.map(line => line.textContent.length));
-    const half = Math.min(width / 2 - 2, size * (longest * .31 + .4));
+    const half = Math.min(width / 2 - 2, size * (label.textContent.length * .31 + .4));
     const x = Math.max(left + half, Math.min(right - half, point.x));
     const gap = Math.max(radius * 1.2, size * .5);
-    let y = Math.max(top + size * 1.1, point.y - gap - lineHeight * (lines.length - 1));
+    let y = Math.max(top + size * 1.1, point.y - gap);
     const overlaps = baseline => labels.some(box => baseline < box.y + box.height &&
-      baseline + labelHeight > box.y && Math.abs(box.x - x) < box.half + half);
+      baseline + lineHeight > box.y && Math.abs(box.x - x) < box.half + half);
     while (overlaps(y)) y += lineHeight;
-    if (y + lineHeight * (lines.length - 1) > bottom - size * .3) return;
+    if (y > bottom - size * .3) return;
+    label.setAttribute("x", x);
     label.setAttribute("y", y);
     label.setAttribute("font-size", size);
     label.setAttribute("stroke-width", size * .36);
-    for (const [index, line] of lines.entries()) {
-      line.setAttribute("x", x);
-      line.setAttribute("dy", index ? lineHeight : 0);
-    }
     label.style.display = "";
-    labels.push({ x, y, half, height: labelHeight });
+    labels.push({ x, y, half, height: lineHeight });
   }
 
   focus(elements) {

@@ -90,6 +90,9 @@ button:disabled { opacity: .45; cursor: default; }
 .diagram-heading, .diagram-title, .diagram-tools, .zoom-tools, .legend, .follow { display: flex; align-items: center; }
 .diagram-heading { justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 7px 10px; min-height: 46px; }
 .diagram-title { gap: 7px 12px; flex-wrap: wrap; }
+.diagram-stage { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; margin: 0; font-size: .74rem; }
+#diagram-stage-name { color: var(--quiet); }
+.step-operation { color: #b9dcff; font: 650 .7rem/1.45 var(--mono); overflow-wrap: anywhere; }
 .legend { gap: 8px; font-size: .7rem; color: #d1d9e3; }
 .legend span { white-space: nowrap; }
 .legend-dot { display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; vertical-align: 1px; }
@@ -122,7 +125,6 @@ button:disabled { opacity: .45; cursor: default; }
 .control .pulse-head { fill: #eee5ff; }
 .pulse-halo { fill: currentColor; opacity: .44; }
 .wire-label { fill: #fff0ca; stroke: #121923; stroke-linejoin: round; paint-order: stroke; font-family: var(--mono); font-weight: 700; pointer-events: none; }
-.wire-label[data-instruction-label] { fill: #daefff; }
 .inspect, .machine-state { background: var(--surface); min-width: 0; }
 .inspect-header, .state-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 9px; }
 .step-location, #state-edge { font: .7rem var(--mono); color: var(--quiet); }
@@ -219,7 +221,6 @@ button:disabled { opacity: .45; cursor: default; }
 .step-detail { min-height: 0; padding-top: 10px; overflow: hidden; scrollbar-width: thin; scrollbar-gutter: stable; }
 .step-detail[data-expanded] { overflow-y: auto; }
 .step-detail:focus-visible { outline-offset: -2px; }
-.step-operation { color: #b9dcff; font: 650 .7rem/1.45 var(--mono); margin: 0 0 5px; overflow-wrap: anywhere; }
 .inspect-more { display: flex; align-items: center; }
 .inspect-more button { min-height: 27px; padding: 2px 8px; font-size: .73rem; color: var(--accent); }
 .step-detail h3 { font-size: 1.15rem; line-height: 1.16; }

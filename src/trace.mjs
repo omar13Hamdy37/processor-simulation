@@ -25,7 +25,9 @@ const forwarding = (kind, ...numbers) => wires(forwardingId, kind, numbers);
 const trunk = (number, x, y) => ({ id: forwardingId(number), kind: "data", endAt: [x, y] });
 const phases = (...groups) => groups.flatMap((routes, offset) =>
   routes.map(route => ({ ...route, phase: (route.phase ?? 0) + offset })));
-const addressRoute = (wire, value) => ({ ...data(wire)[0], label: reg(value) });
+const registerRoutes = (register, routes) => register == null ? routes :
+  routes.map(route => ({ ...route, label: reg(register) }));
+const registerData = (register, ...numbers) => registerRoutes(register, data(...numbers));
 function distinctRoutes(paths) {
   const unique = new Map();
   for (const path of paths) {
@@ -40,6 +42,15 @@ const mux = (pin, width) => bits(pin, width) + " · input " + pin;
 const znc = flags => [flags.Z, flags.N, flags.C].join(" / ");
 const wordAddr = value => value & 0xfff;
 const packedWB = ctrl => bits(ctrl, 2);
+
+function resultRegister(slot) {
+  // Pass A and Pass B preserve the operand through the ALU.
+  if (slot.ctl.alu === 6) return slot.srcA;
+  if (slot.ctl.alu === 7) return slot.srcB;
+  return null;
+}
+
+const writeValueRegister = slot => slot.sel.wb ? null : resultRegister(slot);
 
 function event(stage, title, detail, signals, routes = [], cells = []) {
   const timing = [...new Set(routes.map(route => route.phase ?? 0))].sort((a, b) => a - b);
@@ -124,7 +135,7 @@ function decode(state, next, events) {
   for (const [field, wire] of [["rs1", 66], ["rs2", 68], ["rd", 67]]) {
     if (![ctl.a, ctl.b, ctl.dest].includes(field)) continue;
     fields.push([{ rd: "Rdst", rs1: "Rsrc1", rs2: "Rsrc2" }[field], reg(decoded[field])]);
-    fieldWires.push(addressRoute(wire, decoded[field]));
+    fieldWires.push(...registerData(decoded[field], wire));
   }
   if (ctl.immediate) {
     fields.push(["Imm[15:0]", hex(decoded.imm, 4)]);
@@ -141,9 +152,9 @@ function decode(state, next, events) {
   const inputCells = [];
   if (sel.srcA) {
     inputSignals.push(["RegASel", mux(sel.regA, 1)], ["ReadAddrA", reg(srcA)], ["ReadDataA", hex(a)], ["OpASel", mux(0, 1)]);
-    selectors.push(...data(sel.regA ? 85 : 77), ...control(312, 317));
-    readAddresses.push(addressRoute(100, srcA));
-    operand.push(...data(112));
+    selectors.push(...registerData(srcA, sel.regA ? 85 : 77), ...control(312, 317));
+    readAddresses.push(...registerData(srcA, 100));
+    operand.push(...registerData(srcA, 112));
     inputCells.push(41, 44, 31);
   } else if (sel.opA) {
     inputSignals.push(["OpASel", mux(1, 1)], ["Link", hex(link)]);
@@ -152,14 +163,15 @@ function decode(state, next, events) {
   }
   if (sel.srcB) {
     inputSignals.push(["RegBSel", mux(sel.regB, 1)], ["ReadAddrB", reg(srcB)], ["ReadDataB", hex(b)]);
-    selectors.push(...data(sel.regB ? 80 : 68), ...control(313));
+    selectors.push(...registerData(srcB, sel.regB ? 80 : 68), ...control(313));
     // The SVG overshoots the ReadAddrB port and turns upward after the pin.
-    readAddresses.push({ ...addressRoute(103, srcB), endAt: [1916.6, 911.2] });
+    const [address] = registerData(srcB, 103);
+    readAddresses.push({ ...address, endAt: [1916.6, 911.2] });
     inputCells.push(42, 44);
   }
   if (rd !== null) {
     inputSignals.push(["DestSel", mux(sel.dest, 1)], ["Destination", reg(rd)]);
-    selectors.push(...data(sel.dest ? 83 : 87), ...control(316));
+    selectors.push(...registerData(rd, sel.dest ? 83 : 87), ...control(316));
     inputCells.push(43);
   }
   const wb = state.MWB;
@@ -168,7 +180,8 @@ function decode(state, next, events) {
     events.push(event(ID, "Bypass WB to the register-file reads",
       "The matching same-edge write supplies Decode's read value before D/E1 latches it.",
       [["WB register", reg(wb.rd)], ["WB data", hex(wb.value)], ["Read ports", bypass.join(" / ")]],
-      [...data(275, 276), ...forwarding("control", 7)], [44, 273, 274]));
+      [...registerData(writeValueRegister(wb), 275), ...registerData(wb.rd, 276),
+        ...forwarding("control", 7)], [44, 273, 274]));
   }
   if (inputSignals.length) {
     events.push(event(ID, sel.opA ? "Capture the return address" : "Select register file inputs",
@@ -199,10 +212,10 @@ function decode(state, next, events) {
   const fieldsToLatch = [["Ctrl[31:0]", hex(ctrl)]];
   const dataWires = [];
   const latchCells = [300];
-  if (ctl.a) { dataWires.push(...data(114)); latchCells.push(45); fieldsToLatch.push(["OpA", hex(a)]); }
-  if (sel.srcA) { dataWires.push(addressRoute(101, srcA)); latchCells.push(48); }
-  if (sel.srcB) { dataWires.push(...data(116), addressRoute(104, srcB)); latchCells.push(46, 49); fieldsToLatch.push(["OpB", hex(b)]); }
-  if (rd !== null) { dataWires.push(addressRoute(106, rd)); latchCells.push(50); fieldsToLatch.push(["Rdst", reg(rd)]); }
+  if (ctl.a) { dataWires.push(...registerData(srcA, 114)); latchCells.push(45); fieldsToLatch.push(["OpA", hex(a)]); }
+  if (sel.srcA) { dataWires.push(...registerData(srcA, 101)); latchCells.push(48); }
+  if (sel.srcB) { dataWires.push(...registerData(srcB, 116, 104)); latchCells.push(46, 49); fieldsToLatch.push(["OpB", hex(b)]); }
+  if (rd !== null) { dataWires.push(...registerData(rd, 106)); latchCells.push(50); fieldsToLatch.push(["Rdst", reg(rd)]); }
   if (ctl.immediate) latchCells.push(47);
   events.push(event(ID, "Latch inputs in D/E1", "The decoded controls and the inputs used by this operation cross the D/E1 boundary.",
     fieldsToLatch, [...dataWires, ...control(321)], latchCells));
@@ -230,9 +243,9 @@ function forwardOperand(state, slot, register, latched) {
 
 function execute1(state, next, events) {
   const slot = state.DE1;
-  const { ctl, sel } = slot;
-  const fwdA = forwardOperand(state, slot, slot.srcA, slot.a);
-  const fwdB = forwardOperand(state, slot, slot.srcB, slot.b);
+  const { ctl, sel, srcA, srcB } = slot;
+  const fwdA = forwardOperand(state, slot, srcA, slot.a);
+  const fwdB = forwardOperand(state, slot, srcB, slot.b);
   const a = fwdA.value;
   let b = fwdB.value;
   if (ctl.b === "one") b = 1;
@@ -247,15 +260,17 @@ function execute1(state, next, events) {
     const cells = [];
     if (ctl.a) {
       signals.push(["FwdASel", mux(fwdA.pin, 2)], ["FwdA · " + fwdA.source, hex(a)]);
-      paths.push(...(fwdA.pin === 3 ? phases([trunk(55, 2737, 1190)], forwarding("data", 56)) :
-        fwdA.pin ? forwarding("data", [0, 33, 47][fwdA.pin]) : data(136)), ...forwarding("control", 90));
+      const selected = fwdA.pin === 3 ? phases([trunk(55, 2737, 1190)], forwarding("data", 56)) :
+        fwdA.pin ? forwarding("data", [0, 33, 47][fwdA.pin]) : data(136);
+      paths.push(...registerRoutes(srcA, selected), ...forwarding("control", 90));
       cells.push(130);
     }
     if (sel.srcB) {
       signals.push(["FwdBSel", mux(fwdB.pin, 2)], ["FwdB · " + fwdB.source, hex(b)]);
-      paths.push(...(fwdB.pin === 1 ? phases([trunk(33, 2797, 920)], forwarding("data", 35)) :
+      const selected = fwdB.pin === 1 ? phases([trunk(33, 2797, 920)], forwarding("data", 35)) :
         fwdB.pin === 2 ? phases([trunk(47, 2767, 940)], forwarding("data", 48)) :
-          fwdB.pin === 3 ? forwarding("data", 55) : data(139)), ...forwarding("control", 91));
+          fwdB.pin === 3 ? forwarding("data", 55) : data(139);
+      paths.push(...registerRoutes(srcB, selected), ...forwarding("control", 91));
       cells.push(131);
     }
     const forwarded = fwdA.pin || fwdB.pin;
@@ -274,13 +289,14 @@ function execute1(state, next, events) {
     const cells = [134];
     if (ctl.a) {
       signals.push(["A", hex(a)]);
-      paths.push(...phases(data(148), data(151)));
+      paths.push(...phases(registerData(srcA, 148), registerData(srcA, 151)));
     }
     if (ctl.b) {
       signals.push(["ALUSrcBSel", mux(sel.b, 2)], ["B", hex(b)]);
-      const selectedInput = data([157, 175, 177, 179][sel.b]);
-      paths.push(...(ctl.b === "imm" ? phases(control(363), selectedInput, data(159)) :
-        phases([...selectedInput, ...control(363)], data(159))));
+      const selectedInput = registerData(srcB, [157, 175, 177, 179][sel.b]);
+      const output = registerData(srcB, 159);
+      paths.push(...(ctl.b === "imm" ? phases(control(363), selectedInput, output) :
+        phases([...selectedInput, ...control(363)], output)));
       cells.push(132);
     }
     if (ctl.b === "imm") {
@@ -297,20 +313,20 @@ function execute1(state, next, events) {
   const dataWires = [];
   const cells = [301];
   const signals = [["Ctrl[21:0]", hex(next.E1E2.ctrl, 6)]];
-  if (ctl.alu !== undefined) { dataWires.push(165); cells.push(126); signals.push(["Result", hex(calc.result)]); }
-  if (ctl.ram === "write" || ctl.out) { dataWires.push(152); cells.push(124); signals.push(["DataA", hex(a)]); }
+  if (ctl.alu !== undefined) { dataWires.push(...registerData(resultRegister(slot), 165)); cells.push(126); signals.push(["Result", hex(calc.result)]); }
+  if (ctl.ram === "write" || ctl.out) { dataWires.push(...registerData(srcA, 152)); cells.push(124); signals.push(["DataA", hex(a)]); }
   if (ctl.flags && ctl.alu !== undefined) {
-    dataWires.push(164);
+    dataWires.push(...data(164));
     cells.push(128);
     signals.push(["ALU Z / N / C", znc({ ...calc.flags, C: calc.flags.C ?? "—" })]);
     if (calc.shiftZero) signals.push(["ShiftZero", "1"]);
   }
-  if (slot.rd !== null) { dataWires.push(163); cells.push(129); }
-  if (ctl.immediate) { dataWires.push(169); cells.push(127); }
+  if (slot.rd !== null) { dataWires.push(...registerData(slot.rd, 163)); cells.push(129); }
+  if (ctl.immediate) { dataWires.push(...data(169)); cells.push(127); }
   events.push(event(EX1, ctl.alu === undefined ? "Carry control through EX1" : "Latch the ALU outputs",
     ctl.alu === undefined ? "The instruction has no EX1 ALU work. Its controls and remaining inputs still move into E1/E2." :
       "The next boundary captures the result, control, and other fields used by EX2.",
-    signals, [...data(...dataWires), ...control(359)], cells));
+    signals, [...dataWires, ...control(359)], cells));
 }
 
 function branch(state, next, events, slot) {
@@ -361,7 +377,7 @@ function accessMemory(state, next, events, slot) {
   const write = ctl.ram === "write";
   const value = write ? dataA : state.memory[address];
   const addressPaths = [
-    phases([...data(197, 203), ...control(376)], data(201, 206), data(213), data(222)),
+    phases([...registerData(resultRegister(slot), 197), ...data(203), ...control(376)], data(201, 206), data(213), data(222)),
     phases([...data(215), ...control(376)], data(222)),
     phases([...data(216), ...control(376)], data(222)),
     phases([...data(211), ...control(372, 376)], data(219), data(222)),
@@ -388,8 +404,8 @@ function accessMemory(state, next, events, slot) {
   if (ctl.sp) operationSignals.push(["SP_Op", bits(sel.sp, 2)], ["SP after edge", hex(next.sp)]);
   events.push(event(EX2, write ? "Write the RAM word" : "Request a synchronous RAM read",
     write ? "Port B writes DataA at the EX2 clock edge." : "Port B samples the address at the EX2 clock edge. The registered word is available in MEM.",
-    operationSignals, phases([...control(write ? 381 : 380, ...(ctl.sp ? [374] : [])), ...(write ? data(193) : [])],
-      write ? data(196) : []),
+    operationSignals, phases([...control(write ? 381 : 380, ...(ctl.sp ? [374] : [])), ...(write ? registerData(slot.srcA, 193) : [])],
+      write ? registerData(slot.srcA, 196) : []),
     [write ? 379 : 378, ...(ctl.sp ? [185] : [])]));
   return { address, value };
 }
@@ -404,7 +420,8 @@ function execute2(state, next, events) {
   if (ctl.out) {
     next.output = dataA;
     events.push(event(EX2, "Commit the output port", "OutWE captures DataA in OUT.PORT at the EX2 edge.",
-      [["OutWE", "1"], ["OUT.PORT after edge", hex(dataA)]], phases([...data(193), ...control(370)], data(195), data(225)), [187, 224]));
+      [["OutWE", "1"], ["OUT.PORT after edge", hex(dataA)]],
+      phases([...registerData(slot.srcA, 193), ...control(370)], registerData(slot.srcA, 195), registerData(slot.srcA, 225)), [187, 224]));
   }
   if (ctl.halt) {
     next.fsm = "HALTED";
@@ -432,13 +449,13 @@ function execute2(state, next, events) {
   const cells = [302];
   const signals = [["Ctrl[5:0]", bits(ctrl, 6)]];
   if (sel.write) {
-    kept.push(addressRoute(252, rd));
+    kept.push(...registerData(rd, 252));
     cells.push(183);
     signals.push(["Rdst", reg(rd)]);
   }
   if (sel.write && !sel.wb) {
-    kept.push(...data(197));
-    resultPath = data(199);
+    kept.push(...registerData(resultRegister(slot), 197));
+    resultPath = registerData(resultRegister(slot), 199);
     cells.push(182);
     signals.push(["Result", hex(result)]);
   }
@@ -466,13 +483,15 @@ function memoryStage(state, next, events) {
       sel.wb ? "The synchronous Port B response is ready. The MEM forwarding mux selects the RAM word on input 1." :
         "The MEM forwarding mux selects the ALU result on input 0. Port B stays idle.",
       [["MEM forwarding", hex(value)], ["WB_Sel", mux(sel.wb, 1)], ["Source", sel.wb ? "dout_B · ready" : "ALU result"]],
-      [...forwarding("data", sel.wb ? 41 : 38), ...forwarding("control", 45)], [forwardingId(29)]));
+      [...registerRoutes(writeValueRegister(slot), forwarding("data", sel.wb ? 41 : 38)),
+        ...forwarding("control", 45)], [forwardingId(29)]));
   }
 
   if (sel.write) {
     events.push(event(MEM, "Latch the write-back inputs", "The selected result and destination move into M/WB with the write-back controls.",
       [[sel.wb ? "dout_B" : "Result", hex(value)], ["Rdst", reg(rd)], ["Ctrl[1:0]", packedWB(ctrl)]],
-      [...data(sel.wb ? 263 : 259), addressRoute(271, rd), ...forwarding("control", 2)], [sel.wb ? 297 : 296, 256, 303]));
+      [...registerData(writeValueRegister(slot), sel.wb ? 263 : 259), ...registerData(rd, 271),
+        ...forwarding("control", 2)], [sel.wb ? 297 : 296, 256, 303]));
   } else if (!ctl.pcLoad) {
     events.push(event(MEM, "Advance with register write disabled",
       ctl.ram === "write" ? "The memory write already committed in EX2. No register data is selected." :
@@ -482,7 +501,8 @@ function memoryStage(state, next, events) {
 }
 
 function writeBack(state, next, events) {
-  const { sel, rd, value } = state.MWB;
+  const slot = state.MWB;
+  const { sel, rd, value } = slot;
   if (!sel.write) {
     events.push(event(WB, "Retire without a register write",
       "RegWrite is low. There is no general-purpose register write at this edge.",
@@ -494,11 +514,12 @@ function writeBack(state, next, events) {
   events.push(
     event(WB, "Select write-back mux input " + sel.wb,
       sel.wb ? "The WB mux selects the registered RAM response." : "The WB mux selects the value from M/WB.Result.",
-      [["WB_Sel", mux(sel.wb, 1)], ["WB_Data", hex(value)]], [...data(sel.wb ? 286 : 285), ...forwarding("control", 4)], [sel.wb ? 297 : 296, 281]),
+      [["WB_Sel", mux(sel.wb, 1)], ["WB_Data", hex(value)]],
+      [...registerData(writeValueRegister(slot), sel.wb ? 286 : 285), ...forwarding("control", 4)], [sel.wb ? 297 : 296, 281]),
     event(WB, "Write the result to the register file",
       "WriteData and WriteAddr return to the register file. RegWrite enables the destination at the clock edge.",
       [["RegWrite", "1"], ["WriteAddr", reg(rd)], ["WriteData", hex(value)]],
-      [...data(275), addressRoute(276, rd), ...forwarding("control", 7)], [273, 274, 44]),
+      [...registerData(writeValueRegister(slot), 275), ...registerData(rd, 276), ...forwarding("control", 7)], [273, 274, 44]),
   );
 }
 

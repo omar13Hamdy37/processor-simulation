@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Signal Workbench — Processor Simulation</title>
-<link rel="stylesheet" href="./styles.css?v=hazard-examples-1">
+<link rel="stylesheet" href="./styles.css?v=register-wires-1">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=hazard-examples-1",
-        "processor-diagram": "./src/schematic.mjs?v=hazard-examples-1",
-        "processor-trace": "./src/trace.mjs?v=hazard-examples-1",
+        "processor-app": "./src/app.mjs?v=register-wires-1",
+        "processor-diagram": "./src/schematic.mjs?v=register-wires-1",
+        "processor-trace": "./src/trace.mjs?v=register-wires-1",
         "processor-programs": "./src/programs.mjs?v=hazard-examples-1",
         "#processor-isa": "./src/isa.mjs",
         "#processor-examples": "./src/examples.mjs"
@@ -50,6 +50,10 @@
           <div class="diagram-heading">
             <div class="diagram-title">
               <h2 id="diagram-heading">Datapath</h2>
+              <p class="diagram-stage" aria-label="Active pipeline stage and instruction">
+                <span id="diagram-stage-name"></span>
+                <span class="step-operation" id="step-operation" hidden></span>
+              </p>
               <div class="legend" aria-label="Signal colors">
                 <span><i class="legend-dot data-dot"></i>Data</span>
                 <span><i class="legend-dot control-dot"></i>Control</span>
@@ -117,7 +121,6 @@
               <p class="step-location" id="step-location"></p>
             </div>
             <div class="step-detail" id="step-detail">
-              <p class="step-operation" id="step-operation" hidden></p>
               <h3 id="step-heading"></h3>
               <p class="step-description" id="step-description"></p>
               <dl class="signals" id="signals" aria-label="Values on active signals"></dl>

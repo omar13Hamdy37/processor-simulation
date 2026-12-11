@@ -49,6 +49,47 @@ test("execute and memory routes show mux inputs before the dependent output", ()
     add.steps.indexOf(find(add, "Write the result to the register file")));
 });
 
+test("Decode and EX1 label each original register operand, including a forwarded load", () => {
+  const add = createTrace("ADD");
+  const expectOperands = (step, a, b) => {
+    assert.equal(route(step, a).label, "R1");
+    assert.equal(route(step, b).label, "R2");
+  };
+  expectOperands(find(add, "Latch inputs in D/E1"), normal(114), normal(116));
+  expectOperands(find(add, "Use the latched operands"), normal(136), normal(139));
+  expectOperands(find(add, "Run the ALU"), normal(151), normal(159));
+
+  const loadUse = createProgramTrace(programs.ldd);
+  const addSteps = { steps: loadUse.steps.filter(step => step.instruction === "ADD @ 0x011") };
+  expectOperands(find(addSteps, "Latch inputs in D/E1"), normal(114), normal(116));
+  expectOperands(find(addSteps, "Forward the newest ready operands"), forward(47), normal(139));
+  expectOperands(find(addSteps, "Run the ALU"), normal(151), normal(159));
+});
+
+test("only unchanged register values retain their labels after execution", () => {
+  for (const name of ["ADD", "SUB", "AND", "IADD", "INC", "NOT", "CMP", "SHL", "SHR", "IN", "LDM", "CALL"]) {
+    const result = route(find(createTrace(name), "Latch the ALU outputs"), normal(165));
+    assert.equal(result.label, undefined, name);
+  }
+
+  const checks = [
+    ["ADD", "Write the result to the register file", 275, undefined],
+    ["MOV", "Write the result to the register file", 275, "R1"],
+    ["SWAP", "Write the result to the register file", 275, "R2"],
+    ["SWAP", "Write the result to the register file", 276, "R1"],
+    ["OUT", "Commit the output port", 225, "R1"],
+    ["PUSH", "Write the RAM word", 196, "R1"],
+    ["STD", "Write the RAM word", 196, "R1"],
+    ["STD", "Select the Port B address", 197, "R2"],
+    ["STD", "Select the Port B address", 213, undefined],
+    ["LDD", "Latch the write-back inputs", 263, undefined],
+    ["POP", "Latch the write-back inputs", 263, undefined],
+  ];
+  for (const [name, title, wire, expected] of checks) {
+    assert.equal(route(find(createTrace(name), title), normal(wire)).label, expected, name + " " + title);
+  }
+});
+
 test("overlapping stages identify their own instruction and both SWAP destinations", () => {
   const swap = createTrace("SWAP");
   const first = find(swap, "Select register file inputs");
