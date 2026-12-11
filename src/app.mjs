@@ -198,9 +198,9 @@ function renderProgramCycle(cycleSteps) {
   byId("program-cycle").replaceChildren(...stages.map(stage => {
     const steps = cycleSteps.filter(step => step.key === stage.key);
     const cell = document.createElement("div");
+    cell.dataset.stage = stage.key;
     const label = textNode("dt", stage.key);
     label.setAttribute("aria-label", stage.name);
-    label.style.color = stage.color;
     const instructions = [...new Set(steps.map(step => step.instruction).filter(Boolean))];
     const detail = textNode("dd", instructions.join(" / ") || "Idle");
     cell.toggleAttribute("data-idle", !steps.length);
@@ -252,6 +252,9 @@ function renderStep() {
     renderedCycle = step.cycle;
   }
   eventButtons.forEach((button, index) => button.setAttribute("aria-current", start + index === current ? "step" : "false"));
+  for (const cell of byId("program-cycle").children) {
+    cell.toggleAttribute("data-active", cell.dataset.stage === step.key);
+  }
   const eventList = byId("cycle-steps");
   const activeEvent = eventButtons[current - start];
   const listBounds = eventList.getBoundingClientRect();
@@ -351,7 +354,8 @@ function setupControls() {
   byId("expand-diagram").addEventListener("click", event => {
     const expanded = byId("workspace").classList.toggle("expanded");
     event.currentTarget.setAttribute("aria-pressed", String(expanded));
-    event.currentTarget.textContent = expanded ? "Restore layout" : "Expand schematic";
+    event.currentTarget.setAttribute("aria-label", expanded ? "Restore layout" : "Expand schematic");
+    event.currentTarget.textContent = expanded ? "Restore" : "Expand";
     if (byId("follow").checked) {
       showSchematicStep();
       updateZoom();
@@ -384,7 +388,6 @@ function setupControls() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "stage";
-    button.style.setProperty("--stage", stage.color);
     button.setAttribute("aria-label", stage.key + " " + stage.name);
     button.append(textNode("span", stage.key, "stage-key"), textNode("span", stage.name, "stage-name"));
     button.addEventListener("click", () => seek(trace.steps.findIndex(step => step.key === stage.key)));

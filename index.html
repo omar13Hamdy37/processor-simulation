@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Signal Workbench — Processor Simulation</title>
-<link rel="stylesheet" href="./styles.css?v=register-wires-1">
+<link rel="stylesheet" href="./styles.css?v=workbench-hierarchy-1">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=register-wires-1",
+        "processor-app": "./src/app.mjs?v=workbench-hierarchy-1",
         "processor-diagram": "./src/schematic.mjs?v=register-wires-1",
-        "processor-trace": "./src/trace.mjs?v=register-wires-1",
+        "processor-trace": "./src/trace.mjs?v=workbench-hierarchy-1",
         "processor-programs": "./src/programs.mjs?v=hazard-examples-1",
         "#processor-isa": "./src/isa.mjs",
         "#processor-examples": "./src/examples.mjs"
@@ -48,8 +48,8 @@
             <nav id="stages" class="stages" aria-label="Pipeline stages"></nav>
             <section class="diagram-panel" aria-labelledby="diagram-heading">
           <div class="diagram-heading">
+            <h2 id="diagram-heading" class="sr-only">Datapath</h2>
             <div class="diagram-title">
-              <h2 id="diagram-heading">Datapath</h2>
               <p class="diagram-stage" aria-label="Active pipeline stage and instruction">
                 <span id="diagram-stage-name"></span>
                 <span class="step-operation" id="step-operation" hidden></span>
@@ -60,7 +60,8 @@
                 <span id="report-legend" hidden><i class="legend-dot report-dot"></i>Report overlay</span>
               </div>
             </div>
-            <div class="diagram-tools"><button id="expand-diagram" type="button" aria-pressed="false">Expand schematic</button>
+            <div class="diagram-tools">
+              <button id="expand-diagram" type="button" aria-label="Expand schematic" aria-pressed="false">Expand</button>
               <label class="follow"><input id="follow" type="checkbox"> Follow signal</label>
               <div class="zoom-tools" role="group" aria-label="Schematic zoom">
                 <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
@@ -76,14 +77,6 @@
           </div>
         </section>
             <section class="clock" aria-labelledby="clock-heading">
-        <div class="clock-strip">
-          <div class="clock-title">
-            <h2 id="clock-heading">Cycle timeline</h2>
-            <span id="playback-status" role="status">Loading.</span>
-          </div>
-          <nav class="cycle-timeline" id="cycle-timeline" aria-label="Jump to clock cycle"></nav>
-        </div>
-        <dl id="program-cycle" class="program-cycle" aria-label="Selected clock cycle activity" hidden></dl>
         <div class="transport">
           <div class="transport-controls">
             <button type="button" id="play" class="play" aria-pressed="false">
@@ -113,6 +106,14 @@
             </div>
           </div>
         </div>
+        <div class="clock-strip">
+          <div class="clock-title">
+            <h2 id="clock-heading">Clock cycles</h2>
+            <span id="playback-status" role="status">Loading.</span>
+          </div>
+          <nav class="cycle-timeline" id="cycle-timeline" aria-label="Jump to clock cycle"></nav>
+        </div>
+        <dl id="program-cycle" class="program-cycle" aria-label="Selected clock cycle activity" hidden></dl>
       </section>
             <aside class="inspect" aria-labelledby="inspector-heading">
           <div class="inspect-current">

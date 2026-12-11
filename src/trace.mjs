@@ -90,7 +90,7 @@ function fetch(state, next, events) {
   next.FD = { word, pc: state.pc, secondSwap: false, name: decodeInstruction(word, { allowReserved: true }).name };
   const pc = routePC(0, 14, next.pc);
   events.push(
-    event(IF, "Present the fetch address", "Port A reads the unified RAM using the low 12 bits of PC.",
+    event(IF, "Present the fetch address", "The low 12 bits of PC tell memory which word to fetch through Port A.",
       [["PC", hex(state.pc)], ["addr_A", hex(address, 3)], ["PortA_Ena", "1"]],
       [...data(20), ...control(337)], [7, 280, 335]),
     event(IF, "Select the sequential PC", "The adder adds one word. The accepted fetch enables the PC update.",
@@ -126,7 +126,7 @@ function decode(state, next, events) {
   next.DE1 = { ...decoded, ctl, sel, pc, link, rd, srcA, srcB, a, b, ctrl };
 
   if (!secondSwap) {
-    events.push(event(ID, "Select flush mux input 0", "flush_FD is low, so the fetched instruction passes into Decode through input 0.",
+    events.push(event(ID, "Select flush mux input 0", "With flush_FD at 0, input 0 sends the fetched instruction to Decode.",
       [["flush_FD", "0 · input 0"], ["F/D instruction", hex(word)]], [...data(26), ...control(340)], [3, 24]));
   }
 
@@ -187,7 +187,7 @@ function decode(state, next, events) {
     events.push(event(ID, sel.opA ? "Capture the return address" : "Select register file inputs",
       sel.opA ? "The link is this instruction's address plus one, captured before any redirect." :
         secondSwap ? "Read the original Rd before the first micro-op writes it." :
-          "Only the operand and destination selectors used by this instruction are active.",
+          "The selectors choose which registers to read and where to write the result.",
       inputSignals, phases(selectors, readAddresses, operand), inputCells));
   }
 
@@ -217,7 +217,7 @@ function decode(state, next, events) {
   if (sel.srcB) { dataWires.push(...registerData(srcB, 116, 104)); latchCells.push(46, 49); fieldsToLatch.push(["OpB", hex(b)]); }
   if (rd !== null) { dataWires.push(...registerData(rd, 106)); latchCells.push(50); fieldsToLatch.push(["Rdst", reg(rd)]); }
   if (ctl.immediate) latchCells.push(47);
-  events.push(event(ID, "Latch inputs in D/E1", "The decoded controls and the inputs used by this operation cross the D/E1 boundary.",
+  events.push(event(ID, "Latch inputs in D/E1", "D/E1 stores the decoded controls and inputs for Execute 1.",
     fieldsToLatch, [...dataWires, ...control(321)], latchCells));
 }
 
@@ -276,8 +276,8 @@ function execute1(state, next, events) {
     const forwarded = fwdA.pin || fwdB.pin;
     const selected = event(EX1, forwarded ? "Forward the newest ready operands" : "Use the latched operands",
       fwdA.skippedPair ? "SWAP µ2 excludes only its paired µ1 write. An older ready writer can still supply the original Rd." :
-        forwarded ? "Resolve each operand separately in EX2, MEM, WB order. A matching producer overrides the value latched at Decode." :
-          "Each operand used here comes from D/E1 on input 0 of its forwarding mux.",
+        forwarded ? "Check EX2, MEM, then WB for a newer value for each operand. The first match replaces the value read in Decode." :
+          "Input 0 on each forwarding mux selects the operand saved in D/E1.",
       signals, distinctRoutes(paths), cells);
     selected.forwarding = { A: fwdA, B: fwdB };
     events.push(selected);
@@ -307,7 +307,7 @@ function execute1(state, next, events) {
     if (ctl.immediate === "shift") signals.push(["B[4:0]", String(b & 31)]);
     events.push(event(EX1, "Run the ALU",
       ctl.b === "input" ? "IN.PORT is sampled in EX1. The B selector routes it to the ALU's Pass B output." :
-        "Only the selected B input and the operands used by this ALU operation are shown.", signals, paths, cells));
+        "The highlighted inputs supply the values this ALU operation uses.", signals, paths, cells));
   }
 
   const dataWires = [];
@@ -460,7 +460,7 @@ function execute2(state, next, events) {
     signals.push(["Result", hex(result)]);
   }
   if (ctl.pcLoad) signals.push(["MEM_PC_Load", "1"]);
-  events.push(event(EX2, "Advance to E2/M", "Carry the remaining destination, result and controls into MEM. Architectural EX2 side effects commit on this edge.",
+  events.push(event(EX2, "Advance to E2/M", "E2/M stores the fields Memory needs. Any Execute 2 changes commit at this clock edge.",
     signals, phases([...kept, ...control(368)], resultPath), cells));
   return taken;
 }
@@ -480,15 +480,15 @@ function memoryStage(state, next, events) {
       phases([...forwarding("control", 9), ...control(340)], pc.routes), [262, ...pc.cells]));
   } else if (sel.write) {
     events.push(event(MEM, "Make the result available for forwarding",
-      sel.wb ? "The synchronous Port B response is ready. The MEM forwarding mux selects the RAM word on input 1." :
-        "The MEM forwarding mux selects the ALU result on input 0. Port B stays idle.",
+      sel.wb ? "Port B has returned the loaded word. Input 1 sends it to any waiting instruction." :
+        "Input 0 makes the ALU result available to any waiting instruction. Port B stays idle.",
       [["MEM forwarding", hex(value)], ["WB_Sel", mux(sel.wb, 1)], ["Source", sel.wb ? "dout_B · ready" : "ALU result"]],
       [...registerRoutes(writeValueRegister(slot), forwarding("data", sel.wb ? 41 : 38)),
         ...forwarding("control", 45)], [forwardingId(29)]));
   }
 
   if (sel.write) {
-    events.push(event(MEM, "Latch the write-back inputs", "The selected result and destination move into M/WB with the write-back controls.",
+    events.push(event(MEM, "Latch the write-back inputs", "M/WB stores the result, destination, and controls for Write-back.",
       [[sel.wb ? "dout_B" : "Result", hex(value)], ["Rdst", reg(rd)], ["Ctrl[1:0]", packedWB(ctrl)]],
       [...registerData(writeValueRegister(slot), sel.wb ? 263 : 259), ...registerData(rd, 271),
         ...forwarding("control", 2)], [sel.wb ? 297 : 296, 256, 303]));
@@ -517,7 +517,7 @@ function writeBack(state, next, events) {
       [["WB_Sel", mux(sel.wb, 1)], ["WB_Data", hex(value)]],
       [...registerData(writeValueRegister(slot), sel.wb ? 286 : 285), ...forwarding("control", 4)], [sel.wb ? 297 : 296, 281]),
     event(WB, "Write the result to the register file",
-      "WriteData and WriteAddr return to the register file. RegWrite enables the destination at the clock edge.",
+      "With RegWrite enabled, the register at WriteAddr takes the value on WriteData at the clock edge.",
       [["RegWrite", "1"], ["WriteAddr", reg(rd)], ["WriteData", hex(value)]],
       [...registerData(writeValueRegister(slot), 275), ...registerData(rd, 276), ...forwarding("control", 7)], [273, 274, 44]),
   );
@@ -602,7 +602,7 @@ function loadUse(state) {
 
 function stallLoadUse(state, next, events, ports) {
   next.FD = state.FD;
-  const step = event(ID, "Stall for the load result", "The load advances. Hold PC and F/D and inject one bubble into D/E1.",
+  const step = event(ID, "Stall for the load result", "The load continues. Hold PC and F/D for one cycle and leave the next Execute 1 slot empty.",
     [["L4_Stall", "1"], ["Load destination", reg(state.DE1.rd)], ["Dependent sources", ports.join(" / ")],
       ["PC held", hex(state.pc)], ["D/E1 valid", "0"]],
     [...forwarding("control", 101, 103, 105, 113, 116, ...(ports.includes("A") ? [95] : []), ...(ports.includes("B") ? [97] : []))],
