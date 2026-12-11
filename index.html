@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Signal Workbench — Processor Simulation</title>
-<link rel="stylesheet" href="./styles.css?v=workbench-hierarchy-1">
+<link rel="stylesheet" href="./styles.css?v=inspector-scroll-1">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=workbench-hierarchy-1",
+        "processor-app": "./src/app.mjs?v=inspector-scroll-1",
         "processor-diagram": "./src/schematic.mjs?v=register-wires-1",
         "processor-trace": "./src/trace.mjs?v=workbench-hierarchy-1",
         "processor-programs": "./src/programs.mjs?v=hazard-examples-1",
@@ -121,13 +121,10 @@
               <h2 id="inspector-heading">Signal inspector</h2>
               <p class="step-location" id="step-location"></p>
             </div>
-            <div class="step-detail" id="step-detail">
+            <div class="step-detail" id="step-detail" role="region" aria-labelledby="step-heading" tabindex="0">
               <h3 id="step-heading"></h3>
               <p class="step-description" id="step-description"></p>
               <dl class="signals" id="signals" aria-label="Values on active signals"></dl>
-            </div>
-            <div class="inspect-more">
-              <button id="step-more" type="button" aria-controls="step-detail" aria-expanded="false" hidden>See more</button>
             </div>
           </div>
           <div class="cycle-detail">

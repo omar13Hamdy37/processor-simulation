@@ -163,13 +163,6 @@ function renderTimeline(cycleNumber) {
   else if (tick.right > strip.right - 4) timeline.scrollLeft += tick.right - strip.right + 4;
 }
 
-function updateDetailsOverflow() {
-  const details = byId("step-detail");
-  const more = byId("step-more");
-  const expanded = details.hasAttribute("data-expanded");
-  more.hidden = !expanded && details.scrollHeight <= details.clientHeight + 1;
-}
-
 function renderProgramListing() {
   const listing = byId("program-listing");
   listing.hidden = !trace.program;
@@ -232,7 +225,6 @@ function renderStep() {
   byId("step-count").textContent = "Signal " + (current + 1) + " / " + trace.steps.length;
   byId("signals").replaceChildren(...step.signals.flatMap(([label, value]) => [textNode("dt", label), textNode("dd", value)]));
   byId("step-detail").scrollTop = 0;
-  updateDetailsOverflow();
 
   if (renderedCycle !== step.cycle) {
     if (trace.program) renderProgramCycle(cycleSteps);
@@ -413,17 +405,6 @@ function setupControls() {
     cycle.button.focus({ preventScroll: true });
   });
   byId("restart").addEventListener("click", () => seek(0));
-  byId("step-more").addEventListener("click", event => {
-    const details = byId("step-detail");
-    const expanded = details.toggleAttribute("data-expanded");
-    details.tabIndex = expanded ? 0 : -1;
-    if (!expanded) details.scrollTop = 0;
-    event.currentTarget.setAttribute("aria-expanded", String(expanded));
-    event.currentTarget.textContent = expanded ? "See less" : "See more";
-    if (expanded) details.focus({ preventScroll: true });
-    updateDetailsOverflow();
-  });
-  new ResizeObserver(updateDetailsOverflow).observe(byId("step-detail"));
   byId("follow").addEventListener("change", () => {
     if (!byId("follow").checked) return;
     showSchematicStep();

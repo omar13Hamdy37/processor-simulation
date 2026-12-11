@@ -167,14 +167,11 @@ button:disabled:hover { background: transparent; }
 .inspect-header, .state-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
 .inspect-header h2 { font-size: .89rem; }
 .step-location, #state-edge { color: var(--quiet); font: .76rem/1.4 var(--mono); }
-.inspect-current { display: grid; grid-template-rows: auto minmax(0, 1fr) 28px; min-height: 0; padding: 15px 16px 5px; }
-.step-detail { min-height: 0; padding-top: 15px; overflow: hidden; scrollbar-width: thin; scrollbar-gutter: stable; }
-.step-detail[data-expanded] { overflow-y: auto; }
+.inspect-current { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; padding: 15px 16px 5px; }
+.step-detail { min-height: 0; padding-top: 15px; overflow-y: auto; scrollbar-width: thin; scrollbar-gutter: stable; }
 .step-detail:focus-visible { outline-offset: -2px; }
 .step-detail h3 { max-width: 26ch; font-size: 1.28rem; line-height: 1.19; text-wrap: balance; }
 .step-description { color: var(--quiet); margin-top: 7px; font-size: .9rem; line-height: 1.49; text-wrap: pretty; }
-.inspect-more { display: flex; align-items: center; }
-.inspect-more button { min-height: 27px; padding: 2px 7px; color: var(--accent); font-size: .77rem; }
 .signals { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 0 8px; margin-top: 13px; padding: 4px 8px; background: var(--base); border-radius: var(--radius); font-size: .79rem; }
 .signals:empty { display: none; }
 .signals dt, .signals dd { padding-block: 4px; overflow-wrap: anywhere; }
