@@ -1,0 +1,729 @@
+import {
+  aluNames, bits, calculate, controlFor, decodeInstruction, encodeInstruction, hex,
+  isRegister, packControl, packMemoryControl, selections, signed16, vectorRead,
+} from "#processor-isa";
+import { examples } from "#processor-examples";
+
+export { examples };
+
+export const stages = [
+  { key: "IF", name: "Fetch", color: "#6bb6ff" },
+  { key: "ID", name: "Decode", color: "#54ddd0" },
+  { key: "EX1", name: "Execute 1", color: "#85e6aa" },
+  { key: "EX2", name: "Execute 2", color: "#d5a3ff" },
+  { key: "MEM", name: "Memory", color: "#f0c178" },
+  { key: "WB", name: "Write-back", color: "#f0a9a2" },
+];
+
+const [IF, ID, EX1, EX2, MEM, WB] = stages;
+const normalId = number => "NmHi5bf_lsRqVBC_j_y9-" + number;
+const forwardingId = number => "JPLLOwBmRaoEZWfui3SV-" + number;
+const wires = (prefix, kind, numbers) => numbers.map(number => ({ id: prefix(number), kind }));
+const data = (...numbers) => wires(normalId, "data", numbers);
+const control = (...numbers) => wires(normalId, "control", numbers);
+const forwarding = (kind, ...numbers) => wires(forwardingId, kind, numbers);
+const trunk = (number, x, y) => ({ id: forwardingId(number), kind: "data", endAt: [x, y] });
+function distinctRoutes(paths) {
+  const unique = new Map();
+  for (const path of paths) {
+    if (!unique.has(path.id) || !path.endAt) unique.set(path.id, path);
+  }
+  return [...unique.values()];
+}
+
+const reportWires = (...ids) => ids.map(id => ({ id: "report:" + id, kind: "report" }));
+const reg = number => "R" + number;
+const mux = (pin, width) => bits(pin, width) + " · input " + pin;
+const znc = flags => [flags.Z, flags.N, flags.C].join(" / ");
+const wordAddr = value => value & 0xfff;
+const packedWB = ctrl => bits(ctrl, 2);
+
+function event(stage, title, detail, signals, routes = [], cells = []) {
+  return {
+    ...stage, title, detail, signals, routes,
+    cells: cells.map(cell => typeof cell === "number" ? normalId(cell) : cell),
+  };
+}
+
+function routePC(input, wire, value) {
+  return { signals: [["PCSel", mux(input, 2)], ["PC_Write", "1"], ["Next PC", hex(value)]],
+    routes: [...data(wire, 9), ...control(333, 330)], cells: [4, 7] };
+}
+
+function fetch(state, next, events) {
+  const address = wordAddr(state.pc);
+  const word = state.memory[address];
+  next.pc = (state.pc + 1) >>> 0;
+  next.FD = { word, pc: state.pc, secondSwap: false, name: decodeInstruction(word, { allowReserved: true }).name };
+  const pc = routePC(0, 14, next.pc);
+  events.push(
+    event(IF, "Present the fetch address", "Port A reads the unified RAM using the low 12 bits of PC.",
+      [["PC", hex(state.pc)], ["addr_A", hex(address, 3)], ["PortA_Ena", "1"]],
+      [...data(20), ...control(337)], [7, 280, 335]),
+    event(IF, "Select the sequential PC", "The adder adds one word. The accepted fetch enables the PC update.",
+      pc.signals, [...data(10, 13), ...pc.routes], [8, ...pc.cells]),
+    event(IF, "Latch the instruction in F/D", "On the fetch edge, Port A presents the registered instruction word and F/D becomes valid.",
+      [["instr[31:0]", hex(word)], ["F/D valid", "1"], ["PC after edge", hex(next.pc)]], data(23), [28, 3]),
+  );
+}
+
+function decode(state, next, events) {
+  const { word, pc, secondSwap } = state.FD;
+  const decoded = decodeInstruction(word, { allowReserved: true });
+  if (decoded.name === "Reserved") {
+    const step = event(ID, "Decode the reserved word as a bubble",
+      "The reserved opcode clears the D/E1 valid bit and all side-effect enables. Fetch can continue.",
+      [["Opcode", bits(decoded.opcode, 5)], ["D/E1 valid", "0"]],
+      [...data(26, 51, 60), ...control(321)], [24, 298, 300]);
+    step.slotActions = { DE1: "bubble" };
+    events.push(step);
+    return;
+  }
+  const ctl = controlFor(decoded.name, secondSwap);
+  const sel = selections(ctl);
+  const link = (pc + 1) >>> 0;
+  const srcA = sel.srcA ? decoded[ctl.a] : null;
+  const srcB = sel.srcB ? decoded[ctl.b] : null;
+  // WB is evaluated before ID on the same edge, implementing the register-file bypass.
+  const a = ctl.a === "link" ? link : srcA === null ? 0 : next.registers[srcA];
+  const b = srcB === null ? 0 : next.registers[srcB];
+  const rd = ctl.dest ? decoded[ctl.dest] : null;
+  const ctrl = packControl(ctl);
+  next.DE1 = { ...decoded, ctl, sel, pc, link, rd, srcA, srcB, a, b, ctrl };
+
+  if (!secondSwap) {
+    events.push(event(ID, "Select flush mux input 0", "flush_FD is low, so the fetched instruction passes into Decode through input 0.",
+      [["flush_FD", "0 · input 0"], ["F/D instruction", hex(word)]], [...data(26), ...control(340)], [3, 24]));
+  }
+
+  const fields = [["Opcode", bits(decoded.opcode, 5) + " · " + decoded.name]];
+  const fieldWires = [51, 60];
+  for (const [field, wire] of [["rs1", 66], ["rs2", 68], ["rd", 67]]) {
+    if (![ctl.a, ctl.b, ctl.dest].includes(field)) continue;
+    fields.push([{ rd: "Rdst", rs1: "Rsrc1", rs2: "Rsrc2" }[field], reg(decoded[field])]);
+    fieldWires.push(wire);
+  }
+  if (ctl.immediate) {
+    fields.push(["Imm[15:0]", hex(decoded.imm, 4)]);
+    fieldWires.push(70);
+  }
+  events.push(event(ID, secondSwap ? "Decode SWAP µ2" : "Split the instruction fields",
+    secondSwap ? "F/D releases the held instruction after issuing its second micro-op." : "The opcode reaches the control unit. The fields used by this instruction go to their selectors.",
+    fields, data(...fieldWires), [298]));
+
+  const inputSignals = [];
+  const inputRoutes = [];
+  const inputCells = [];
+  if (sel.srcA) {
+    inputSignals.push(["RegASel", mux(sel.regA, 1)], ["ReadDataA", hex(a)], ["OpASel", mux(0, 1)]);
+    inputRoutes.push(...data(sel.regA ? 85 : 77, 100, 112), ...control(312, 317));
+    inputCells.push(41, 44, 31);
+  } else if (sel.opA) {
+    inputSignals.push(["OpASel", mux(1, 1)], ["Link", hex(link)]);
+    inputRoutes.push(...data(32), ...control(317));
+    inputCells.push(31);
+  }
+  if (sel.srcB) {
+    inputSignals.push(["RegBSel", mux(sel.regB, 1)], ["ReadDataB", hex(b)]);
+    if (sel.regB) inputRoutes.push(...data(80));
+    inputRoutes.push(...data(103), ...control(313));
+    inputCells.push(42, 44);
+  }
+  if (rd !== null) {
+    inputSignals.push(["DestSel", mux(sel.dest, 1)], ["Destination", reg(rd)]);
+    inputRoutes.push(...data(sel.dest ? 83 : 87), ...control(316));
+    inputCells.push(43);
+  }
+  const wb = state.MWB;
+  const bypass = ["A", "B"].filter(input => wb?.sel.write && (input === "A" ? srcA : srcB) === wb.rd);
+  if (bypass.length) {
+    events.push(event(ID, "Bypass WB to the register-file reads",
+      "The matching same-edge write supplies Decode's read value before D/E1 latches it.",
+      [["WB register", reg(wb.rd)], ["WB data", hex(wb.value)], ["Read ports", bypass.join(" / ")]],
+      [...data(275, 276), ...forwarding("control", 7)], [44, 273, 274]));
+  }
+  if (inputSignals.length) {
+    events.push(event(ID, sel.opA ? "Capture the return address" : "Select register file inputs",
+      sel.opA ? "The link is this instruction's address plus one, captured before any redirect." :
+        secondSwap ? "Read the original Rd before the first micro-op writes it." :
+          "Only the operand and destination selectors used by this instruction are active.",
+      inputSignals, inputRoutes, inputCells));
+  }
+
+  if (ctl.jump) {
+    next.pc = wordAddr(decoded.imm);
+    const pc = routePC(1, 96, next.pc);
+    events.push(event(ID, "Redirect from Decode", "ID_Jump selects PC mux input 1. The absolute target is the zero-extended low 12 bits.",
+      [["ID_Jump", "1"], ["flush_FD", "1"], ...pc.signals], [...control(320, 340), ...pc.routes], pc.cells));
+  }
+  if (ctl.hold || ctl.swap1) {
+    if (ctl.hold) next.fsm = "HOLD";
+    if (ctl.swap1) next.FD = { ...state.FD, secondSwap: true };
+    const hold = event(ID, ctl.swap1 ? "Hold F/D for SWAP µ2" : "Hold the front end",
+      ctl.swap1 ? "Issue Rs1 → Rd first. Hold PC and F/D so the second micro-op can issue on the next cycle." :
+        "ID_HoldReq disables acceptance of the next fetch while the instruction proceeds.",
+      [[ctl.swap1 ? "Swap1_Stall" : "ID_HoldReq", "1"], ["PortA_Ena", "0"]],
+      control(ctl.swap1 ? 319 : 318), [299]);
+    if (ctl.swap1) hold.slotActions = { FD: "held" };
+    events.push(hold);
+  }
+
+  const fieldsToLatch = [["Ctrl[31:0]", hex(ctrl)]];
+  const dataWires = [];
+  const latchCells = [300];
+  if (ctl.a) { dataWires.push(114); latchCells.push(45); fieldsToLatch.push(["OpA", hex(a)]); }
+  if (sel.srcA) { dataWires.push(101); latchCells.push(48); }
+  if (sel.srcB) { dataWires.push(116, 104); latchCells.push(46, 49); fieldsToLatch.push(["OpB", hex(b)]); }
+  if (rd !== null) { dataWires.push(106); latchCells.push(50); fieldsToLatch.push(["Rdst", reg(rd)]); }
+  if (ctl.immediate) latchCells.push(47);
+  events.push(event(ID, "Latch inputs in D/E1", "The decoded controls and the inputs used by this operation cross the D/E1 boundary.",
+    fieldsToLatch, [...data(...dataWires), ...control(321)], latchCells));
+}
+
+function forwardOperand(state, slot, register, latched) {
+  if (register === null) return { pin: 0, value: latched, source: "D/E1" };
+  let skippedPair = false;
+  for (const [candidate, pin, source] of [
+    [state.E1E2, 1, "EX2"], [state.E2M, 2, "MEM"], [state.MWB, 3, "WB"],
+  ]) {
+    if (!candidate?.sel.write || candidate.rd !== register) continue;
+    if (source === "EX2" && slot.ctl.swap2 && candidate.ctl.swap1 && candidate.pc === slot.pc) {
+      skippedPair = true;
+      continue;
+    }
+    if (source === "EX2" && candidate.ctl.ramToReg) {
+      throw new Error("An EX2 load reached the forwarding mux before its data was ready.");
+    }
+    const value = pin === 3 ? candidate.value : candidate.ctl.ramToReg ? candidate.request.value : candidate.result;
+    return { pin, value, source, skippedPair };
+  }
+  return { pin: 0, value: latched, source: "D/E1", skippedPair };
+}
+
+function execute1(state, next, events) {
+  const slot = state.DE1;
+  const { ctl, sel } = slot;
+  const fwdA = forwardOperand(state, slot, slot.srcA, slot.a);
+  const fwdB = forwardOperand(state, slot, slot.srcB, slot.b);
+  const a = fwdA.value;
+  let b = fwdB.value;
+  if (ctl.b === "one") b = 1;
+  if (ctl.b === "input") b = state.input;
+  if (ctl.b === "imm") b = sel.ext ? signed16(slot.imm) >>> 0 : slot.imm;
+  const calc = ctl.alu === undefined ? { result: 0, flags: {}, shiftZero: false } : calculate(ctl.alu, a, b);
+  next.E1E2 = { ...slot, ...calc, b, dataA: a, ctrl: slot.ctrl & 0x3fffff };
+
+  if (ctl.a || sel.srcB) {
+    const signals = [];
+    const paths = [];
+    const cells = [];
+    if (ctl.a) {
+      signals.push(["FwdASel", mux(fwdA.pin, 2)], ["FwdA · " + fwdA.source, hex(a)]);
+      paths.push(...(fwdA.pin === 3 ? [trunk(55, 2737, 1190), ...forwarding("data", 56)] :
+        fwdA.pin ? forwarding("data", [0, 33, 47][fwdA.pin]) : data(136)), ...forwarding("control", 90));
+      cells.push(130);
+    }
+    if (sel.srcB) {
+      signals.push(["FwdBSel", mux(fwdB.pin, 2)], ["FwdB · " + fwdB.source, hex(b)]);
+      paths.push(...(fwdB.pin === 1 ? [trunk(33, 2797, 920), ...forwarding("data", 35)] :
+        fwdB.pin === 2 ? [trunk(47, 2767, 940), ...forwarding("data", 48)] :
+          fwdB.pin === 3 ? forwarding("data", 55) : data(139)), ...forwarding("control", 91));
+      cells.push(131);
+    }
+    const forwarded = fwdA.pin || fwdB.pin;
+    const selected = event(EX1, forwarded ? "Forward the newest ready operands" : "Use the latched operands",
+      fwdA.skippedPair ? "SWAP µ2 excludes only its paired µ1 write. An older ready writer can still supply the original Rd." :
+        forwarded ? "Resolve each operand separately in EX2, MEM, WB order. A matching producer overrides the value latched at Decode." :
+          "Each operand used here comes from D/E1 on input 0 of its forwarding mux.",
+      signals, distinctRoutes(paths), cells);
+    selected.forwarding = { A: fwdA, B: fwdB };
+    events.push(selected);
+  }
+
+  if (ctl.alu !== undefined) {
+    const signals = [["ALUOp", bits(ctl.alu, 3) + " · " + aluNames[ctl.alu]]];
+    const paths = control(366);
+    const cells = [134];
+    if (ctl.a) {
+      signals.push(["A", hex(a)]);
+      paths.push(...data(148, 151));
+    }
+    if (ctl.b) {
+      signals.push(["ALUSrcBSel", mux(sel.b, 2)], ["B", hex(b)]);
+      paths.push(...data([157, 175, 177, 179][sel.b], 159), ...control(363));
+      cells.push(132);
+    }
+    if (ctl.b === "imm") {
+      signals.push(["ExtMode", sel.ext ? "1 · sign extend" : "0 · zero extend"]);
+      paths.push(...data(173), ...control(361));
+      cells.push(170);
+    }
+    if (ctl.immediate === "shift") signals.push(["B[4:0]", String(b & 31)]);
+    events.push(event(EX1, "Run the ALU",
+      ctl.b === "input" ? "IN.PORT is sampled in EX1. The B selector routes it to the ALU's Pass B output." :
+        "Only the selected B input and the operands used by this ALU operation are shown.", signals, paths, cells));
+  }
+
+  const dataWires = [];
+  const cells = [301];
+  const signals = [["Ctrl[21:0]", hex(next.E1E2.ctrl, 6)]];
+  if (ctl.alu !== undefined) { dataWires.push(165); cells.push(126); signals.push(["Result", hex(calc.result)]); }
+  if (ctl.ram === "write" || ctl.out) { dataWires.push(152); cells.push(124); signals.push(["DataA", hex(a)]); }
+  if (ctl.flags && ctl.alu !== undefined) {
+    dataWires.push(164);
+    cells.push(128);
+    signals.push(["ALU Z / N / C", znc({ ...calc.flags, C: calc.flags.C ?? "—" })]);
+    if (calc.shiftZero) signals.push(["ShiftZero", "1"]);
+  }
+  if (slot.rd !== null) { dataWires.push(163); cells.push(129); }
+  if (ctl.immediate) { dataWires.push(169); cells.push(127); }
+  events.push(event(EX1, ctl.alu === undefined ? "Carry control through EX1" : "Latch the ALU outputs",
+    ctl.alu === undefined ? "The instruction has no EX1 ALU work. Its controls and remaining inputs still move into E1/E2." :
+      "The next boundary captures the result, control, and other fields used by EX2.",
+    signals, [...data(...dataWires), ...control(359)], cells));
+}
+
+function branch(state, next, events, slot) {
+  const flag = slot.ctl.branch;
+  const taken = state.flags[flag] === 1;
+  const target = wordAddr(slot.imm);
+  events.push(event(EX2, "Test the " + flag + " flag",
+    "The conditional branch was predicted not taken. EX2 checks the selected CCR flag.",
+    [["BrType", bits(slot.sel.branch, 2)], [flag, String(state.flags[flag])], ["Target", hex(target, 3)], ["Taken", String(Number(taken))]],
+    [...data(203, 207, 231), ...control(386)], [188, 189]));
+  if (taken) {
+    next.pc = target;
+    const pc = routePC(2, 249, target);
+    events.push(event(EX2, "Redirect to the branch target",
+      "The taken decision redirects PC through input 2 and invalidates younger slots.",
+      [["E2_BrTaken", "1"], ["flush_FD", "1"], ...pc.signals],
+      [...control(403, 340), ...forwarding("control", 116, 120), ...pc.routes], pc.cells));
+  }
+  return taken;
+}
+
+function commitFlags(state, next, events, slot, taken) {
+  const { ctl } = slot;
+  if (!ctl.flags || (ctl.branch && !taken)) return;
+  const source = ctl.flagSource ?? 0;
+  const mask = slot.shiftZero ? ctl.flags.replace("C", "") : ctl.flags;
+  const value = [slot.flags, { C: 1 }, { [ctl.branch]: 0 }, state.shadow][source];
+  const updated = { ...state.flags };
+  for (const flag of mask) updated[flag] = value[flag];
+  next.flags = updated;
+  const description = [
+    slot.shiftZero ? "A zero shift preserves C. The Z and N enables remain active." : "Only the enabled flags are written at the EX2 edge.",
+    "SETC selects the constant one and writes C.",
+    "Only the flag tested by the taken branch is cleared.",
+    "RTI restores Z, N and C from Shadow CCR at the EX2 edge.",
+  ][source];
+  const enables = ["Z", "N", "C"].map(flag => Number(mask.includes(flag))).join(" / ");
+  events.push(event(EX2, "Select and commit flags", description,
+    [["FlagSrcSel", mux(source, 2)], ["Z_WE / N_WE / C_WE", enables], ["CCR after edge", znc(updated)]],
+    [...data([226, 243, 244, 233][source], 229), ...control(388, 394),
+      ...(ctl.branch ? forwarding("control", 17) : [])], source === 3 ? [191, 190, 189] : [190, 189]));
+}
+
+function accessMemory(state, next, events, slot) {
+  const { ctl, sel, imm, result, dataA } = slot;
+  if (!ctl.ram) return undefined;
+  const address = wordAddr([result + (imm & 0xfff), state.sp, state.sp + 1, 2 + (imm & 1)][ctl.addr]);
+  const write = ctl.ram === "write";
+  const value = write ? dataA : state.memory[address];
+  const addressPaths = [[197, 201, 203, 206, 213], [215], [216], [211, 219]][ctl.addr];
+  const addressCells = [[184], [185], [185], [208]][ctl.addr];
+  const signals = [["MemAddrSel", mux(ctl.addr, 2)], ["addr_B", hex(address, 3)]];
+  if (ctl.addr === 0) signals.push(["Result[11:0] / imm[11:0]", hex(wordAddr(result), 3) + " / " + hex(wordAddr(imm), 3)]);
+  if (ctl.addr === 3) signals.push(["VecSel", "10 · software INT"], ["Index", String(imm & 1)]);
+  events.push(event(EX2, "Select the Port B address",
+    ["EX2 adds the low 12 bits of the base and offset, then discards carry.",
+      "The address mux selects the current stack pointer.",
+      "The address mux selects SP + 1 to read the top stack word.",
+      "Software INT vector index selects RAM word 2 + index."][ctl.addr],
+    signals, [...data(...addressPaths, 222), ...control(376, ...(ctl.addr === 3 ? [372] : []))], [...addressCells, 186, 221]));
+
+  if (ctl.sp) next.sp = (state.sp + ctl.sp) >>> 0;
+  next.lastMemory = { address, action: ctl.ram, value };
+  if (write) {
+    next.memory = state.memory.slice();
+    next.memory[address] = value;
+  }
+  const operationSignals = [["MemRead / MemWrite", write ? "0 / 1" : "1 / 0"], ["addr_B", hex(address, 3)]];
+  if (write) operationSignals.push(["din_B", hex(value)]);
+  if (ctl.sp) operationSignals.push(["SP_Op", bits(sel.sp, 2)], ["SP after edge", hex(next.sp)]);
+  events.push(event(EX2, write ? "Write the RAM word" : "Request a synchronous RAM read",
+    write ? "Port B writes DataA at the EX2 clock edge." : "Port B samples the address at the EX2 clock edge. The registered word is available in MEM.",
+    operationSignals, [...(write ? data(193, 196) : []), ...control(write ? 381 : 380, ...(ctl.sp ? [374] : []))],
+    [write ? 379 : 378, ...(ctl.sp ? [185] : [])]));
+  return { address, value };
+}
+
+function execute2(state, next, events) {
+  const original = state.E1E2;
+  const firstINT = original.ctl.interrupt && !original.intSecond;
+  const slot = original.intSecond ? { ...original, ctl: vectorRead, sel: selections(vectorRead) } : original;
+  const { ctl, sel, rd, result, dataA } = slot;
+  const request = accessMemory(state, next, events, slot);
+
+  if (ctl.out) {
+    next.output = dataA;
+    events.push(event(EX2, "Commit the output port", "OutWE captures DataA in OUT.PORT at the EX2 edge.",
+      [["OutWE", "1"], ["OUT.PORT after edge", hex(dataA)]], [...data(193, 195, 225), ...control(370)], [187, 224]));
+  }
+  if (ctl.halt) {
+    next.fsm = "HALTED";
+    events.push(event(EX2, "Enter the halted state", "The front end remains stopped once HLT reaches EX2. The pipeline can finish older work.",
+      [["IsHLT", "1"], ["PortA_Ena", "0"], ["Front end after edge", "HALTED"]], control(407), [299]));
+  }
+  const taken = ctl.branch ? branch(state, next, events, slot) : false;
+  commitFlags(state, next, events, slot, taken);
+
+  if (firstINT) {
+    next.shadow = { ...state.flags };
+    next.E1E2 = { ...original, intSecond: true };
+    const hold = event(EX2, "Save flags and hold INT", "The first EX2 edge pushes the return address and snapshots CCR. Hold E1/E2 for the vector read and leave E2/M empty.",
+      [["SaveFlags", "1"], ["Shadow CCR after edge", znc(next.shadow)], ["E2/M valid", "0"]],
+      [...data(232), ...control(390)], [189, 191, 125]);
+    hold.slotActions = { E1E2: "held", E2M: "bubble" };
+    events.push(hold);
+    return false;
+  }
+
+  const ctrl = packMemoryControl(ctl);
+  next.E2M = { ...slot, ctrl, request };
+  const kept = [];
+  const cells = [302];
+  const signals = [["Ctrl[5:0]", bits(ctrl, 6)]];
+  if (sel.write) {
+    kept.push(252);
+    cells.push(183);
+    signals.push(["Rdst", reg(rd)]);
+  }
+  if (sel.write && !sel.wb) {
+    kept.push(197, 199);
+    cells.push(182);
+    signals.push(["Result", hex(result)]);
+  }
+  if (ctl.pcLoad) signals.push(["MEM_PC_Load", "1"]);
+  events.push(event(EX2, "Advance to E2/M", "Carry the remaining destination, result and controls into MEM. Architectural EX2 side effects commit on this edge.",
+    signals, [...data(...kept), ...control(368)], cells));
+  return taken;
+}
+
+function memoryStage(state, next, events) {
+  const slot = state.E2M;
+  const { ctl, sel, rd, result, request } = slot;
+  const ctrl = slot.ctrl & 3;
+  const value = sel.wb ? request.value : result;
+  next.MWB = { ...slot, value, ctrl };
+  if (ctl.pcLoad) {
+    next.pc = request.value;
+    next.fsm = "RUN";
+    const pc = routePC(3, 266, next.pc);
+    events.push(event(MEM, "Load PC from the RAM response", "A valid Port B response requests a redirect. The PC mux selects dout_B on input 3.",
+      [["dout_B", hex(request.value)], ["MEM_PC_Load", "1"], ["flush_FD", "1"], ...pc.signals],
+      [...forwarding("control", 9), ...control(340), ...pc.routes], [262, ...pc.cells]));
+  } else if (sel.write) {
+    events.push(event(MEM, "Make the result available for forwarding",
+      sel.wb ? "The synchronous Port B response is ready. The MEM forwarding mux selects the RAM word on input 1." :
+        "The MEM forwarding mux selects the ALU result on input 0. Port B stays idle.",
+      [["MEM forwarding", hex(value)], ["WB_Sel", mux(sel.wb, 1)], ["Source", sel.wb ? "dout_B · ready" : "ALU result"]],
+      [...forwarding("data", sel.wb ? 41 : 38), ...forwarding("control", 45)], [forwardingId(29)]));
+  }
+
+  if (sel.write) {
+    events.push(event(MEM, "Latch the write-back inputs", "The selected result and destination move into M/WB with the write-back controls.",
+      [[sel.wb ? "dout_B" : "Result", hex(value)], ["Rdst", reg(rd)], ["Ctrl[1:0]", packedWB(ctrl)]],
+      [...data(sel.wb ? 263 : 259, 271), ...forwarding("control", 2)], [sel.wb ? 297 : 296, 256, 303]));
+  } else if (!ctl.pcLoad) {
+    events.push(event(MEM, "Advance with register write disabled",
+      ctl.ram === "write" ? "The memory write already committed in EX2. No register data is selected." :
+        "This operation has no Port B read or general-purpose register result.",
+      [["Ctrl[1:0]", packedWB(ctrl)], ["RegWrite", "0"]], forwarding("control", 2), [303]));
+  }
+}
+
+function writeBack(state, next, events) {
+  const { sel, rd, value } = state.MWB;
+  if (!sel.write) {
+    events.push(event(WB, "Retire without a register write",
+      "RegWrite is low. There is no general-purpose register write at this edge.",
+      [["RegWrite", "0"]], forwarding("control", 7), [303]));
+    return;
+  }
+  next.registers = state.registers.slice();
+  next.registers[rd] = value;
+  events.push(
+    event(WB, "Select write-back mux input " + sel.wb,
+      sel.wb ? "The WB mux selects the registered RAM response." : "The WB mux selects the value from M/WB.Result.",
+      [["WB_Sel", mux(sel.wb, 1)], ["WB_Data", hex(value)]], [...data(sel.wb ? 286 : 285), ...forwarding("control", 4)], [sel.wb ? 297 : 296, 281]),
+    event(WB, "Write the result to the register file",
+      "WriteData and WriteAddr return to the register file. RegWrite enables the destination at the clock edge.",
+      [["RegWrite", "1"], ["WriteAddr", reg(rd)], ["WriteData", hex(value)]],
+      [...data(275, 276), ...forwarding("control", 7)], [273, 274, 44]),
+  );
+}
+
+const passes = [["MWB", writeBack], ["E2M", memoryStage], ["E1E2", execute2], ["DE1", execute1], ["FD", decode]];
+
+function runExample(name, example) {
+  const { assembly, fields, seed } = example;
+  const instruction = encodeInstruction(name, fields);
+  const pc = (seed.pc ?? 0x10) >>> 0;
+  const memory = new Uint32Array(4096);
+  for (const [address, value] of Object.entries(seed.memory ?? {})) memory[wordAddr(Number(address))] = value;
+  memory[wordAddr(pc)] = instruction;
+  const registers = [0, 5, 7, 0, 0, 0, 0, 0];
+  for (const [index, value] of Object.entries(seed.registers ?? {})) registers[index] = value >>> 0;
+  const slots = { FD: null, DE1: null, E1E2: null, E2M: null, MWB: null };
+  let state = {
+    ...slots, memory, pc, registers, sp: seed.sp ?? 0xfff, fsm: "RUN", input: seed.input ?? 0, output: 0,
+    flags: { Z: 1, N: 0, C: 1, ...seed.flags }, shadow: { Z: 0, N: 0, C: 0, ...seed.shadow }, lastMemory: null,
+  };
+  const steps = [];
+  let cycle = 0;
+  do {
+    cycle++;
+    const next = { ...state, ...slots };
+    const events = [];
+    if (cycle === 1) fetch(state, next, events);
+    else {
+      for (const [boundary, advance] of passes) {
+        if (state[boundary]) advance(state, next, events);
+      }
+    }
+    for (const [index, item] of events.entries()) {
+      const clockEdge = index === events.length - 1;
+      steps.push({ ...item, cycle, clockEdge, before: state, after: clockEdge ? next : state });
+    }
+    state = next;
+  } while (passes.some(([key]) => state[key]));
+
+  const activeRegisters = [...new Set([fields.rs1, fields.rs2, fields.rd].filter(value => value !== undefined))].sort();
+  return { name: assembly, opcode: name, instruction, steps, cycles: cycle, final: state, activeRegisters,
+    usesStack: Boolean(controlFor(name)?.sp), usesInput: name === "IN", usesOutput: name === "OUT",
+    showsShadow: name === "INT" || name === "RTI" };
+}
+
+export function createTrace(name, variant = 0) {
+  const selected = examples[name]?.[variant];
+  if (!selected) throw new RangeError("Unknown instruction example: " + name);
+  return runExample(name, selected);
+}
+
+export const encodeAdd = (rd, rs1, rs2) => encodeInstruction("ADD", { rd, rs1, rs2 });
+export const add32 = (a, b) => {
+  const { result, flags } = calculate(0, a >>> 0, b >>> 0);
+  return { result, flags };
+};
+
+export function createAddTrace({ pc = 0x10, rd = 3, rs1 = 1, rs2 = 2, registers = [0, 5, 7, 0, 0, 0, 0, 0] } = {}) {
+  if (registers.length !== 8) throw new Error("The register file requires eight values.");
+  return runExample("ADD", { assembly: "ADD " + [rd, rs1, rs2].map(reg).join(", "), fields: { rd, rs1, rs2 },
+    seed: { pc, registers } });
+}
+
+
+
+function loadUse(state) {
+  const producer = state.DE1;
+  if (!state.FD || state.FD.name === "Reserved" || !producer?.ctl.ramToReg) return [];
+  const consumer = decodeInstruction(state.FD.word);
+  const ctl = controlFor(consumer.name, state.FD.secondSwap);
+  return [["A", ctl.a], ["B", ctl.b]].flatMap(([port, source]) =>
+    isRegister(source) && consumer[source] === producer.rd ? [port] : []);
+}
+
+function stallLoadUse(state, next, events, ports) {
+  next.FD = state.FD;
+  const step = event(ID, "Stall for the load result", "The load advances. Hold PC and F/D and inject one bubble into D/E1.",
+    [["L4_Stall", "1"], ["Load destination", reg(state.DE1.rd)], ["Dependent sources", ports.join(" / ")],
+      ["PC held", hex(state.pc)], ["D/E1 valid", "0"]],
+    [...forwarding("control", 101, 103, 105, 113, 116, ...(ports.includes("A") ? [95] : []), ...(ports.includes("B") ? [97] : []))],
+    [2, 40, 299, forwardingId(30)]);
+  step.slotActions = { FD: "held", DE1: "bubble" };
+  step.hazard = "load-use";
+  events.push(step);
+}
+
+function flushYounger(state, events, fromMEM) {
+  const stage = fromMEM ? MEM : EX2;
+  const slots = { FD: state.FD, DE1: state.DE1, ...(fromMEM ? { E1E2: state.E1E2 } : {}) };
+  const names = { FD: "F/D", DE1: "D/E1", E1E2: "E1/E2" };
+  const valid = Object.entries(slots).filter(([, slot]) => slot);
+  const step = event(stage, "Flush the younger pipeline work",
+    fromMEM ? "The older RAM redirect wins and gates younger EX2 side effects." :
+      "The taken EX2 redirect clears unfinished younger instructions and suppresses this edge's fetch.",
+    [...valid.map(([boundary, slot]) => [names[boundary], slot.name + " @ " + hex(wordAddr(slot.pc), 3)]),
+      ["Port A acceptance", "suppressed"]],
+    [...control(340), ...forwarding("control", 116, 120), ...(fromMEM && state.E1E2 ? reportWires("redirect-kill") : [])],
+    [2, 40, 125]);
+  step.slotActions = Object.fromEntries(valid.map(([key]) => [key, "flushed"]));
+  step.hazard = fromMEM ? "mem-redirect" : "branch-flush";
+  events.push(step);
+}
+
+function replayFetch(state, next, events) {
+  const address = wordAddr(state.pc);
+  const step = event(IF, "Replay the same-address fetch",
+    "Port B wins the write. Hold PC for a retry. An already accepted F/D instruction may issue once.",
+    [["addr_A", hex(address, 3)], ["addr_B", hex(next.lastMemory.address, 3)], ["WE_B", "1"],
+      ["Port A acceptance", "0"], ["PC held", hex(state.pc)]],
+    reportWires("collision-a", "collision-b", "collision-we", "collision-hold"), [280, 221, 379, 299]);
+  step.hazard = "fetch-replay";
+  events.push(step);
+}
+
+function vectorRequest(state, next, events, resetting) {
+  const address = resetting ? 0 : 1;
+  const word = state.memory[address];
+  next.systemWord = word;
+  next.lastMemory = { address, action: "read", value: word };
+  next.fsm = resetting ? "RST_LD" : "INTR_LD";
+  events.push(event(EX2, resetting ? "Read the reset vector" : "Read the hardware IRQ vector",
+    resetting ? "The reset sequence selects unified RAM word 0 through Port B." :
+      "After the interrupt push, the FSM issues a separate Port B read of RAM word 1.",
+    [["FSM_EX2_Ovr", "1"], ["VecSel", bits(address, 2)], ["MemAddrSel", mux(3, 2)],
+      ["addr_B", hex(address, 3)], ["RE_B", "1"]],
+    [...reportWires("ex2-override"), ...data(219, 222), ...control(372, 376, 380)], [208, 186, 221, 378, 299]));
+}
+
+function systemCycle(state, next, events) {
+  if (state.fsm === "RST_RD") {
+    next.registers = new Array(8).fill(0);
+    next.flags = { Z: 0, N: 0, C: 0 };
+    next.shadow = { ...next.flags };
+    next.sp = 0xfff;
+    next.output = 0;
+    next.irqPending = false;
+    events.push(event(IF, "Clear the processor for reset",
+      "Reset invalidates the pipeline, clears register and flag state, and sets SP to 0x00000FFF. Unified RAM is retained.",
+      [["RESET.IN", "1"], ["SP after edge", hex(next.sp)], ["Valid slots after edge", "0"]],
+      [...forwarding("control", 24), ...control(342, 343, 344, 345, 346)], [299, 2, 40, 125, 181, 254]));
+    vectorRequest(state, next, events, true);
+  } else if (state.fsm === "INTR_PUSH") {
+    const address = wordAddr(state.sp);
+    next.sp = (state.sp - 1) >>> 0;
+    next.shadow = { ...state.flags };
+    next.memory = state.memory.slice();
+    next.memory[address] = state.pc;
+    next.lastMemory = { address, action: "write", value: state.pc };
+    next.fsm = "INTR_VEC";
+    events.push(event(EX2, "Push the drained resume PC",
+      "All valid slots have finished. Select the live PC for Port B, decrement SP, and save CCR on this edge.",
+      [["Resume PC / din_B", hex(state.pc)], ["addr_B", hex(address, 3)], ["WE_B", "1"],
+        ["SP after edge", hex(next.sp)], ["Shadow CCR after edge", znc(next.shadow)]],
+      [...reportWires("ex2-override", "irq-pc-write"), ...control(374, 376, 381, 390), ...data(215, 222, 232)],
+      [7, 185, 189, 191, 192, 221, 379, 299]));
+  } else if (state.fsm === "INTR_VEC") {
+    vectorRequest(state, next, events, false);
+  } else {
+    const resetting = state.fsm === "RST_LD";
+    next.pc = state.systemWord;
+    next.fsm = "RUN";
+    next.systemWord = null;
+    next.irqPending = false;
+    const pc = routePC(3, 266, next.pc);
+    events.push(event(MEM, resetting ? "Load the reset PC" : "Enter the IRQ handler",
+      "The registered vector word becomes PC through input 3. Fetch resumes at this address on the next cycle.",
+      [["dout_B", hex(next.pc)], ["Front end after edge", "RUN"], ...pc.signals],
+      [...forwarding("control", 9), ...pc.routes], [262, 299, ...pc.cells]));
+  }
+}
+
+const specialStates = new Set(["RST_RD", "RST_LD", "INTR_PUSH", "INTR_VEC", "INTR_LD"]);
+const emptySlots = { FD: null, DE1: null, E1E2: null, E2M: null, MWB: null };
+const empty = state => Object.keys(emptySlots).every(key => !state[key]);
+
+function programClock(state, next, events, irqPulse) {
+  if (specialStates.has(state.fsm)) {
+    systemCycle(state, next, events);
+    return;
+  }
+
+  if (irqPulse && state.fsm !== "HALTED") {
+    next.irqPending = true;
+    events.push(event(IF, "Latch the hardware IRQ pulse", "Stop issuing new fetches and let already accepted instructions drain.",
+      [["INTR.IN", "1"], ["INTR_Pending after edge", "1"], ["Port A acceptance", "0"]],
+      forwarding("control", 25), [299]));
+  }
+
+  if (state.MWB) writeBack(state, next, events);
+  if (state.E2M) memoryStage(state, next, events);
+  const memRedirect = Boolean(state.E2M?.ctl.pcLoad);
+  if (memRedirect) {
+    flushYounger(state, events, true);
+  } else {
+    const taken = state.E1E2 && execute2(state, next, events);
+    if (taken) {
+      // The taken branch invalidates the younger instruction that requested HOLD.
+      if (state.fsm === "HOLD") next.fsm = "RUN";
+      flushYounger(state, events, false);
+    } else if (next.E1E2?.intSecond) {
+      next.FD = state.FD;
+      next.DE1 = state.DE1;
+    } else {
+      if (state.DE1) execute1(state, next, events);
+      const canDecode = state.fsm !== "HALTED" && state.fsm !== "HOLD";
+      const ports = canDecode ? loadUse(state) : [];
+      if (ports.length) stallLoadUse(state, next, events, ports);
+      else if (canDecode && state.FD) decode(state, next, events);
+      const idRedirect = Boolean(next.DE1?.ctl.jump);
+      if (next.fsm === "RUN" && !next.irqPending && !next.FD && !idRedirect) {
+        const collision = next.memory !== state.memory && next.lastMemory.address === wordAddr(state.pc);
+        if (collision) replayFetch(state, next, events);
+        else fetch(state, next, events);
+      }
+    }
+  }
+
+  if (next.irqPending && (next.fsm === "RUN" || next.fsm === "INTR_DRAIN")) {
+    next.fsm = empty(next) ? "INTR_PUSH" : "INTR_DRAIN";
+    if (next.fsm === "INTR_PUSH") {
+      events.push(event(IF, "Complete the interrupt drain",
+        "No valid slots remain. Preserve the resolved next PC for the interrupt push on the following clock.",
+        [["Valid slots after edge", "0"], ["Resume PC", hex(next.pc)]], reportWires("pipeline-empty"), [299]));
+    }
+  }
+}
+
+export function advanceProgramClock(state, irqPulse = false) {
+  const next = { ...state, ...emptySlots };
+  const events = [];
+  programClock(state, next, events, irqPulse);
+  return { next, events };
+}
+
+export function createProgramTrace(program) {
+  const seed = program.seed ?? {};
+  const pc = (seed.pc ?? 0x10) >>> 0;
+  const memory = new Uint32Array(4096);
+  const registers = [0, 5, 7, 0, 0, 0, 0, 0];
+  for (const [address, value] of Object.entries(seed.memory ?? {})) memory[wordAddr(Number(address))] = value;
+  for (const [register, value] of Object.entries(seed.registers ?? {})) registers[register] = value >>> 0;
+  for (const { address, name, fields } of program.code) memory[wordAddr(address)] = encodeInstruction(name, fields);
+  let state = {
+    ...emptySlots, memory, pc, registers, sp: (seed.sp ?? 0xfff) >>> 0, fsm: program.reset ? "RST_RD" : "RUN",
+    input: seed.input ?? 0, output: 0, irqPending: false, systemWord: null, lastMemory: null,
+    flags: { Z: 1, N: 0, C: 1, ...seed.flags }, shadow: { Z: 0, N: 0, C: 0, ...seed.shadow },
+  };
+  const steps = [];
+  let cycle = 0;
+  while (state.fsm !== "HALTED" || !empty(state)) {
+    if (++cycle > 128) throw new Error("Program did not halt within 128 cycles.");
+    const { next, events } = advanceProgramClock(state, cycle === program.irqCycle);
+    if (!events.length) throw new Error("The pipeline could not advance in cycle " + cycle + ".");
+    for (const [index, item] of events.entries()) {
+      const clockEdge = index === events.length - 1;
+      steps.push({ ...item, cycle, clockEdge, before: state, after: clockEdge ? next : state });
+    }
+    state = next;
+  }
+  return {
+    name: program.name, summary: program.summary, program: true, opcode: "Program",
+    steps, cycles: cycle, final: state, activeRegisters: Array.from(registers.keys()),
+    usesStack: true, usesInput: program.code.some(row => row.name === "IN"), usesOutput: true,
+    showsShadow: Boolean(program.irqCycle || program.code.some(row => row.name === "INT" || row.name === "RTI")),
+  };
+}
+

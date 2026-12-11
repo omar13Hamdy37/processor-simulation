@@ -1,0 +1,414 @@
+import { createProgramTrace, createTrace, examples, stages } from "processor-trace";
+import { programs } from "processor-programs";
+import { SchematicViewport } from "processor-diagram";
+
+const byId = id => document.getElementById(id);
+const hex = (value, digits = 8) => "0x" + value.toString(16).toUpperCase().padStart(digits, "0");
+const duration = 1680;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const stageButtons = [];
+const traces = new Map();
+let trace;
+let viewport;
+let current = 0;
+let fraction = 0;
+let running = false;
+let previousTime;
+let animation;
+let lastSnapshot;
+let lastStep;
+let renderedCycle;
+let eventButtons = [];
+let cycles = [];
+let currentCycle;
+
+function textNode(tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function updateZoom() {
+  byId("zoom-value").textContent = viewport.zoomPercent() + "%";
+}
+
+function finished() {
+  return fraction === 1 && current === trace.steps.length - 1;
+}
+
+function pause() {
+  running = false;
+  cancelAnimationFrame(animation);
+  previousTime = undefined;
+  byId("play-label").textContent = finished() ? "Play again" : "Play";
+  byId("play").setAttribute("aria-pressed", "false");
+}
+
+function markChange(box, previous, value) {
+  const changed = previous !== value;
+  box.toggleAttribute("data-changed", changed);
+  box.title = changed ? (previous ?? "—") + " → " + value : "";
+  const note = box.querySelector(".change-note");
+  if (changed && !note) box.querySelector("dt").append(textNode("span", "Changed from " + (previous ?? "no value"), "sr-only change-note"));
+  else if (changed) note.textContent = "Changed from " + (previous ?? "no value");
+  else note?.remove();
+}
+
+function stateValues(state) {
+  const values = [["pc-state", "PC", hex(state.pc)]];
+  for (const register of trace.activeRegisters) values.push(["register-" + register, "R" + register, hex(state.registers[register])]);
+  if (trace.usesStack) values.push(["sp-state", "SP", hex(state.sp)]);
+  if (trace.usesInput) values.push(["input-state", "IN", hex(state.input)]);
+  if (trace.usesOutput) values.push(["output-state", "OUT", hex(state.output)]);
+  if (state.lastMemory) {
+    const { address, action, value } = state.lastMemory;
+    values.push(["ram-state", "RAM[" + hex(address, 3) + "] · " + action, hex(value)]);
+  }
+  if (trace.showsShadow) {
+    values.push(["shadow-state", "Shadow Z / N / C", ["Z", "N", "C"].map(flag => state.shadow[flag]).join(" / ")]);
+  }
+  if (trace.program || state.fsm !== "RUN" || trace.opcode === "HLT") values.push(["front-end-state", "Front end", state.fsm]);
+  if (state.irqPending) values.push(["irq-pending-state", "IRQ pending", "1"]);
+  return values;
+}
+
+function updateState(state, step) {
+  if (state === lastSnapshot && step === lastStep) return;
+  lastSnapshot = state;
+  lastStep = step;
+  const committed = step.clockEdge && fraction === 1;
+  const previous = committed ? new Map(stateValues(step.before).map(([id, label, value]) => [id, { label, value }])) : null;
+  const edge = byId("state-edge");
+  edge.textContent = committed ? "Cycle " + step.cycle + " committed" : "Before cycle " + step.cycle + " commits";
+  edge.toggleAttribute("data-committed", committed);
+  byId("state-values").replaceChildren(...stateValues(state).map(([id, label, value]) => {
+    const box = document.createElement("div");
+    const output = textNode("dd", value);
+    output.id = id;
+    box.append(textNode("dt", label), output);
+    if (committed) {
+      const prior = previous.get(id);
+      markChange(box, prior?.label === label ? prior.value : undefined, value);
+    }
+    return box;
+  }));
+  for (const flag of ["Z", "N", "C"]) {
+    const output = byId("flag-" + flag);
+    const value = state.flags[flag];
+    output.textContent = value;
+    markChange(output.parentElement, committed ? step.before.flags[flag] : value, value);
+  }
+  for (const [slot, key, label] of [["fd", "FD", "F/D"], ["de1", "DE1", "D/E1"], ["e1e2", "E1E2", "E1/E2"], ["e2m", "E2M", "E2/M"], ["mwb", "MWB", "M/WB"]]) {
+    const badge = byId("slot-" + slot);
+    const action = step.slotActions?.[key];
+    const occupied = action === "flushed" ? step.before[key] : state[key];
+    const suffix = occupied?.ctl?.swap1 ? " µ1" : occupied?.ctl?.swap2 ? " µ2" : occupied?.intSecond ? " vector" : "";
+    const status = occupied ? occupied.name + suffix + " @" + hex(occupied.pc & 0xfff, 3) : "Empty";
+    badge.classList.toggle("occupied", Boolean(occupied));
+    badge.dataset.action = action ?? "";
+    badge.setAttribute("aria-label", label + " " + status + (action ? " " + action : ""));
+    badge.replaceChildren(textNode("strong", label));
+    if (trace.program || action) {
+      badge.append(textNode("small", (action ? action + " · " : "") + status));
+    }
+  }
+}
+
+function updateProgress() {
+  const step = trace.steps[current];
+  viewport.movePulses(reducedMotion.matches ? 1 : fraction);
+  byId("step-progress").value = current + fraction;
+  const { start, end, button } = cycles[step.cycle - 1];
+  button.style.setProperty("--cycle-progress", (current - start + fraction) / (end - start + 1));
+  updateState(fraction === 1 ? step.after : step.before, step);
+  const status = finished() ? trace.opcode + " complete" : step.clockEdge && fraction === 1 ?
+    "Clock edge committed" : "Cycle " + step.cycle + " of " + trace.cycles;
+  if (byId("playback-status").textContent !== status) byId("playback-status").textContent = status;
+}
+
+function buildTimeline() {
+  cycles = [];
+  currentCycle = undefined;
+  trace.steps.forEach((step, index) => {
+    const cycle = cycles[step.cycle - 1];
+    if (cycle) {
+      cycle.end = index;
+      return;
+    }
+    const button = textNode("button", String(step.cycle), "cycle-tick");
+    button.type = "button";
+    button.setAttribute("aria-label", "Cycle " + step.cycle);
+    button.addEventListener("click", () => seek(index));
+    cycles.push({ start: index, end: index, button });
+  });
+  const timeline = byId("cycle-timeline");
+  timeline.replaceChildren(...cycles.map(cycle => cycle.button));
+  timeline.scrollLeft = 0;
+}
+
+function renderTimeline(cycleNumber) {
+  if (currentCycle === cycleNumber) return;
+  currentCycle = cycleNumber;
+  for (const [index, { button }] of cycles.entries()) {
+    button.style.removeProperty("--cycle-progress");
+    button.setAttribute("aria-current", index + 1 === cycleNumber ? "step" : "false");
+    button.toggleAttribute("data-past", index + 1 < cycleNumber);
+  }
+  const active = cycles[cycleNumber - 1].button;
+  const timeline = byId("cycle-timeline");
+  const strip = timeline.getBoundingClientRect();
+  const tick = active.getBoundingClientRect();
+  if (tick.left < strip.left + 4) timeline.scrollLeft += tick.left - strip.left - 4;
+  else if (tick.right > strip.right - 4) timeline.scrollLeft += tick.right - strip.right + 4;
+}
+
+function renderStep() {
+  const step = trace.steps[current];
+  const { start, end } = cycles[step.cycle - 1];
+  const cycleSteps = trace.steps.slice(start, end + 1);
+  renderTimeline(step.cycle);
+  byId("step-heading").textContent = step.title;
+  byId("step-description").textContent = step.detail;
+  byId("step-location").textContent = step.key + " · " + (current - start + 1) + " of " + cycleSteps.length;
+  byId("step-count").textContent = "Signal " + (current + 1) + " / " + trace.steps.length;
+  byId("signals").replaceChildren(...step.signals.flatMap(([label, value]) => [textNode("dt", label), textNode("dd", value)]));
+
+  if (renderedCycle !== step.cycle) {
+    const overlapping = cycleSteps.some(item => item.key !== step.key);
+    eventButtons = cycleSteps.map((item, position) => {
+      const button = textNode("button", "", "trace-step");
+      button.type = "button";
+      button.append(textNode("span", overlapping ? item.key : String(position + 1), "trace-step-key"), textNode("span", item.title));
+      button.addEventListener("click", () => seek(start + position, true));
+      return button;
+    });
+    byId("cycle-steps").replaceChildren(...eventButtons);
+    renderedCycle = step.cycle;
+  }
+  eventButtons.forEach((button, index) => button.setAttribute("aria-current", start + index === current ? "step" : "false"));
+  const eventList = byId("cycle-steps");
+  const activeEvent = eventButtons[current - start];
+  const listBounds = eventList.getBoundingClientRect();
+  const eventBounds = activeEvent.getBoundingClientRect();
+  if (eventBounds.top < listBounds.top) eventList.scrollTop += eventBounds.top - listBounds.top;
+  else if (eventBounds.bottom > listBounds.bottom) eventList.scrollTop += eventBounds.bottom - listBounds.bottom;
+  for (const [index, button] of stageButtons.entries()) {
+    const key = stages[index].key;
+    button.setAttribute("aria-current", key === step.key ? "step" : "false");
+    button.classList.toggle("in-cycle", cycleSteps.some(item => item.key === key));
+  }
+  byId("report-legend").hidden = !step.routes.some(route => route.kind === "report");
+  byId("previous").disabled = current === 0;
+  byId("next").disabled = finished();
+  byId("next-cycle").disabled = finished();
+  viewport.showStep(step, byId("follow").checked);
+  updateZoom();
+  updateProgress();
+}
+
+function seek(index, completed = false) {
+  current = Math.max(0, Math.min(trace.steps.length - 1, index));
+  fraction = completed ? 1 : 0;
+  pause();
+  renderStep();
+}
+
+function selectTrace(name, variant = 0) {
+  trace = traces.get(name)[variant];
+  renderedCycle = undefined;
+  lastSnapshot = undefined;
+  lastStep = undefined;
+  byId("instruction-encoding").hidden = Boolean(trace.program);
+  byId("instruction-assembly").textContent = trace.name;
+  byId("instruction-word").textContent = trace.program ? "" : hex(trace.instruction);
+  const summary = byId("program-summary");
+  summary.hidden = !trace.program;
+  summary.textContent = trace.summary ?? "";
+  byId("boundaries").classList.toggle("program-boundaries", Boolean(trace.program));
+  byId("step-progress").max = trace.steps.length;
+  byId("follow").checked = true;
+  buildTimeline();
+  seek(0);
+}
+
+function tick(time) {
+  if (!running) return;
+  const elapsed = previousTime === undefined ? 0 : Math.min(100, time - previousTime);
+  previousTime = time;
+  fraction = Math.min(1, fraction + elapsed * Number(byId("speed").value) / duration);
+  updateProgress();
+  if (fraction === 1) {
+    if (finished()) {
+      pause();
+      renderStep();
+      return;
+    }
+    current += 1;
+    fraction = 0;
+    renderStep();
+  }
+  animation = requestAnimationFrame(tick);
+}
+
+function play() {
+  if (running) {
+    pause();
+    return;
+  }
+  if (finished()) seek(0);
+  else if (fraction === 1) {
+    current += 1;
+    fraction = 0;
+    renderStep();
+  }
+  running = true;
+  byId("play-label").textContent = "Pause";
+  byId("play").setAttribute("aria-pressed", "true");
+  animation = requestAnimationFrame(tick);
+}
+
+function updateCaseOptions(name) {
+  const selected = examples[name] ?? [];
+  const picker = byId("example-select");
+  picker.replaceChildren(...selected.map((item, index) => {
+    const option = textNode("option", item.label ?? "Default");
+    option.value = index;
+    return option;
+  }));
+  picker.value = "0";
+  byId("example-picker").hidden = selected.length < 2;
+}
+
+function setupControls() {
+  byId("expand-diagram").addEventListener("click", event => {
+    const expanded = byId("workspace").classList.toggle("expanded");
+    event.currentTarget.setAttribute("aria-pressed", String(expanded));
+    event.currentTarget.textContent = expanded ? "Restore layout" : "Expand schematic";
+    if (byId("follow").checked) {
+      viewport.showStep(trace.steps[current], true);
+      updateZoom();
+      updateProgress();
+    }
+  });
+  const instruction = byId("instruction-select");
+  const makeGroup = (label, choices) => {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const [value, name] of choices) {
+      const option = textNode("option", name);
+      option.value = value;
+      group.append(option);
+    }
+    return group;
+  };
+  instruction.replaceChildren(
+    makeGroup("Instructions", Object.keys(examples).map(name => [name, name])),
+    makeGroup("Hazards and sequences", Object.entries(programs).map(([key, program]) => ["program:" + key, program.name])),
+  );
+  instruction.value = "ADD";
+  updateCaseOptions(instruction.value);
+  instruction.addEventListener("change", () => {
+    updateCaseOptions(instruction.value);
+    selectTrace(instruction.value);
+  });
+  byId("example-select").addEventListener("change", event => selectTrace(instruction.value, Number(event.target.value)));
+  for (const stage of stages) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "stage";
+    button.style.setProperty("--stage", stage.color);
+    button.setAttribute("aria-label", stage.key + " " + stage.name);
+    button.append(textNode("span", stage.key, "stage-key"), textNode("span", stage.name, "stage-name"));
+    button.addEventListener("click", () => seek(trace.steps.findIndex(step => step.key === stage.key)));
+    stageButtons.push(button);
+  }
+  byId("stages").append(...stageButtons);
+  byId("play").addEventListener("click", play);
+  byId("previous").addEventListener("click", () => seek(current - 1, true));
+  byId("next").addEventListener("click", () => seek(current + 1, true));
+  byId("next-cycle").addEventListener("click", () => {
+    const next = cycles[trace.steps[current].cycle];
+    seek(next?.start ?? trace.steps.length - 1, !next);
+  });
+  byId("cycle-timeline").addEventListener("keydown", event => {
+    const selected = cycles.findIndex(cycle => cycle.button === event.target);
+    if (selected < 0) return;
+    const targets = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: cycles.length - 1 };
+    const target = targets[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    const cycle = cycles[Math.max(0, Math.min(cycles.length - 1, target))];
+    seek(cycle.start);
+    cycle.button.focus({ preventScroll: true });
+  });
+  byId("restart").addEventListener("click", () => seek(0));
+  byId("follow").addEventListener("change", () => {
+    if (!byId("follow").checked) return;
+    viewport.showStep(trace.steps[current], true);
+    updateProgress();
+    updateZoom();
+  });
+  byId("zoom-in").addEventListener("click", () => viewport.zoom(0.8));
+  byId("zoom-out").addEventListener("click", () => viewport.zoom(1.25));
+  byId("fit").addEventListener("click", () => {
+    byId("follow").checked = false;
+    viewport.fit();
+    updateZoom();
+    updateProgress();
+  });
+}
+
+async function getAssets() {
+  const embedded = byId("schematic-assets");
+  if (embedded) return JSON.parse(embedded.textContent);
+  const [svg, map] = await Promise.all([fetch("./assets/processor.svg"), fetch("./assets/schematic-inventory.json")]);
+  if (!svg.ok || !map.ok) throw new Error("The schematic or its wire map could not be loaded.");
+  const [markup, inventory] = await Promise.all([svg.text(), map.json()]);
+  return { markup, inventory };
+}
+
+async function initialize() {
+  try {
+    const { markup, inventory } = await getAssets();
+    viewport = new SchematicViewport(byId("schematic"), markup, inventory, () => {
+      byId("follow").checked = false;
+      updateZoom();
+      updateProgress();
+    });
+    const checkedRoutes = new Set();
+    const checkedCells = new Set();
+    for (const [name, presets] of Object.entries(examples)) {
+      traces.set(name, presets.map((_, index) => createTrace(name, index)));
+    }
+    for (const [key, program] of Object.entries(programs)) {
+      traces.set("program:" + key, [createProgramTrace(program)]);
+    }
+    for (const entry of traces.values()) {
+      for (const item of entry) for (const step of item.steps) {
+        for (const { id } of step.routes) {
+          if (checkedRoutes.has(id)) continue;
+          viewport.elementFor(id, true);
+          checkedRoutes.add(id);
+        }
+        for (const id of step.cells) {
+          if (checkedCells.has(id)) continue;
+          viewport.elementFor(id);
+          checkedCells.add(id);
+        }
+      }
+    }
+    setupControls();
+    byId("workspace").inert = false;
+    byId("instruction").inert = false;
+    selectTrace("ADD");
+  } catch (error) {
+    byId("schematic").replaceChildren(textNode("p", error.message, "loading"));
+    byId("playback-status").textContent = "Unable to load";
+    console.error(error);
+  }
+}
+
+initialize();
+
+

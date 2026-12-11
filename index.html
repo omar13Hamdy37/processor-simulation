@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Signal Workbench — Processor Simulation</title>
+<link rel="stylesheet" href="./styles.css">
+<script type="importmap">
+    {
+      "imports": {
+        "processor-app": "./src/app.mjs",
+        "processor-diagram": "./src/schematic.mjs",
+        "processor-trace": "./src/trace.mjs",
+        "processor-programs": "./src/programs.mjs",
+        "#processor-isa": "./src/isa.mjs",
+        "#processor-examples": "./src/examples.mjs"
+      }
+    }
+  </script>
+</head>
+<body class="signal-workbench">
+<a href="#schematic" class="skip-link">Skip to schematic</a>
+<main class="shell">
+  <header class="masthead">
+    <div class="identity"><h1>Signal Workbench</h1><p>CMPS 301 <span>·</span> Team 3</p></div>
+    <div class="instruction" id="instruction" inert>
+        <div class="pickers">
+          <label class="instruction-label">Walkthrough
+            <select id="instruction-select" aria-label="Walkthrough"></select>
+          </label>
+          <label class="instruction-label" id="example-picker" hidden>Example
+            <select id="example-select" aria-label="Example"></select>
+          </label>
+        </div>
+        <div class="encoding" id="instruction-encoding">
+          <strong id="instruction-assembly">ADD R3, R1, R2</strong>
+          <code id="instruction-word">0x4B280000</code>
+        </div>
+        <p id="program-summary" class="program-summary" hidden></p>
+      </div>
+  </header>
+  <div class="workspace" id="workspace" inert>
+          <div class="command-deck">
+            <nav id="stages" class="stages" aria-label="Pipeline stages"></nav>
+            <section class="diagram-panel" aria-labelledby="diagram-heading">
+          <div class="diagram-heading">
+            <div class="diagram-title">
+              <h2 id="diagram-heading">Datapath</h2>
+              <div class="legend" aria-label="Signal colors">
+                <span><i class="legend-dot data-dot"></i>Data</span>
+                <span><i class="legend-dot control-dot"></i>Control</span>
+                <span id="report-legend" hidden><i class="legend-dot report-dot"></i>Report overlay</span>
+              </div>
+            </div>
+            <div class="diagram-tools"><button id="expand-diagram" type="button" aria-pressed="false">Expand schematic</button>
+              <label class="follow"><input id="follow" type="checkbox" checked> Follow signal</label>
+              <div class="zoom-tools" role="group" aria-label="Schematic zoom">
+                <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+                <output id="zoom-value" aria-label="Zoom level">100%</output>
+                <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+                <button id="fit" class="fit" type="button">Fit</button>
+              </div>
+            </div>
+          </div>
+          
+          <div id="schematic" class="viewport" tabindex="0" aria-label="Processor schematic. Drag or use arrow keys to pan. Scroll or use plus and minus to zoom.">
+            <p class="loading">Loading the processor schematic.</p>
+          </div>
+        </section>
+            <section class="clock" aria-labelledby="clock-heading">
+        <div class="clock-strip">
+          <div class="clock-title">
+            <h2 id="clock-heading">Cycle timeline</h2>
+            <span id="playback-status" role="status">Loading.</span>
+          </div>
+          <nav class="cycle-timeline" id="cycle-timeline" aria-label="Jump to clock cycle"></nav>
+        </div>
+        <div class="transport">
+          <div class="transport-controls">
+            <button type="button" id="play" class="play" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path class="play-icon" d="M5 2.8 13 8l-8 5.2z"/><path class="pause-icon" d="M4 3h3v10H4zm5 0h3v10H9z"/></svg>
+              <span id="play-label">Play</span>
+            </button>
+            <button type="button" id="restart" aria-label="Restart walkthrough" title="Restart walkthrough">
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 7A5.4 5.4 0 1 1 4 11.6M2.8 3.5V7h3.5"/></svg>
+            </button>
+            <button type="button" id="previous">Previous</button>
+            <button type="button" id="next">Next signal</button>
+            <button type="button" id="next-cycle">Next cycle</button>
+          </div>
+          <div class="transport-meta">
+            <label class="speed">Speed
+              <select id="speed">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2×</option>
+                <option value="3">3×</option>
+              </select>
+            </label>
+            <div class="progress-row">
+              <progress class="sr-only" id="step-progress" max="1" value="0" aria-label="Walkthrough progress"></progress>
+              <span id="step-count"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+            <aside class="inspect" aria-labelledby="inspector-heading">
+          <div class="inspect-header">
+            <h2 id="inspector-heading">Signal inspector</h2>
+            <p class="step-location" id="step-location"></p>
+          </div>
+          <div class="step-detail">
+            <h3 id="step-heading"></h3>
+            <p class="step-description" id="step-description"></p>
+            <dl class="signals" id="signals" aria-label="Values on active signals"></dl>
+          </div>
+          <div class="cycle-detail">
+            <h3>Signals this cycle</h3>
+            <div id="cycle-steps" class="cycle-steps"></div>
+          </div>
+        </aside>
+          </div>
+          <section class="machine-state" aria-labelledby="state-heading">
+        <div class="state-heading">
+          <h2 id="state-heading">Machine state</h2>
+          <p id="state-edge">Before clock edge</p>
+        </div>
+        <div class="state-readout">
+          <dl class="state-values" id="state-values" aria-label="Processor registers and state"></dl>
+          <dl class="flags" aria-label="Condition flags">
+            <div><dt>Z</dt><dd id="flag-Z">1</dd></div>
+            <div><dt>N</dt><dd id="flag-N">0</dd></div>
+            <div><dt>C</dt><dd id="flag-C">1</dd></div>
+          </dl>
+        </div>
+        <div class="pipeline-state">
+          <h3>Pipeline registers</h3>
+          <div class="boundaries" id="boundaries" aria-label="Occupied pipeline registers">
+            <span id="slot-fd">F/D</span>
+            <span id="slot-de1">D/E1</span>
+            <span id="slot-e1e2">E1/E2</span>
+            <span id="slot-e2m">E2/M</span>
+            <span id="slot-mwb">M/WB</span>
+          </div>
+        </div>
+      </section>
+        </div>
+  <noscript><p>Enable JavaScript to run the walkthrough.</p></noscript>
+</main>
+<!-- embedded-schematic -->
+<script type="module">import "processor-app";</script>
+</body>
+</html>
