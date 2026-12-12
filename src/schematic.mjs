@@ -52,8 +52,31 @@ export class SchematicViewport {
       this.onNavigate();
     });
     this.host.replaceChildren(this.svg,this.map);
+    this.resize = new ResizeObserver(()=>this.positionMap());
+    this.resize.observe(host);
     this.fit();
     this.connectPanAndZoom();
+  }
+
+  // Prefer a corner clear of the active paths and highlighted components.
+  positionMap() {
+    if (this.map.style.display === "none") return;
+    const view = this.host.getBoundingClientRect();
+    const {width,height} = this.map.getBoundingClientRect();
+    const subjects = [...this.overlay.querySelectorAll(".signal-focus,.active-wire")]
+      .map(el=>el.getBoundingClientRect());
+    let best = Infinity;
+    for (const left of [false,true]) for (const top of [false,true]) {
+      const x = left ? view.left+12 : view.right-width-12;
+      const y = top ? view.top+12 : view.bottom-height-12;
+      const score = subjects.reduce((sum,r)=>sum +
+        Math.max(0,Math.min(x+width,r.right+6)-Math.max(x,r.left-6)) *
+        Math.max(0,Math.min(y+height,r.bottom+6)-Math.max(y,r.top-6)),0);
+      if (score>=best) continue;
+      best = score;
+      this.map.style.inset = (top?"12px auto auto ":"auto auto 12px ") + (left?"12px":"auto");
+      if(!left) this.map.style.right="12px";
+    }
   }
 
   glide(target) {
@@ -61,9 +84,12 @@ export class SchematicViewport {
     const from = this.box, start = performance.now();
     const frame = now=>{
       const t = Math.min(1,Math.max(0,(now-start)/320));
+      this.gliding = true;
       this.setBox(target.map((v,i)=>from[i]+(v-from[i])*t*t*(3-2*t)));
+      this.gliding = false;
       this.refresh?.();
       if(t<1) this.camera=requestAnimationFrame(frame);
+      else {this.camera = undefined;this.positionMap();}
     };
     cancelAnimationFrame(this.camera);
     this.camera=requestAnimationFrame(frame);
@@ -73,9 +99,11 @@ export class SchematicViewport {
     cancelAnimationFrame(this.camera);
     this.map.style.display = box[2] < this.base[2]*.92 ? "block" : "none";
     ["x","y","width","height"].forEach((name,i)=>this.frame.setAttribute(name,box[i]));
+    this.camera = undefined;
     this.box = box;
     this.svg.setAttribute("viewBox", box.join(" "));
     this.host.dataset.zoom = this.zoomPercent();
+    if (!this.gliding) this.positionMap();
   }
 
   zoomPercent() {
@@ -243,6 +271,7 @@ export class SchematicViewport {
     }
     this.overlay.append(labelLayer);
     if (follow && subjects.length) this.focus(subjects);
+    else this.positionMap();
   }
 
   movePulses(progress) {

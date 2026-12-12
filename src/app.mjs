@@ -108,6 +108,7 @@ function updatePipelineRegisters(state, step, committed) {
   for (const { key } of pipelineRegisters) {
     const badge = registerButtons.get(key);
     badge.classList.toggle("occupied", Boolean(state[key]));
+    badge.toggleAttribute("data-changed",committed && step.before[key] !== state[key]);
     badge.dataset.action = step.slotActions?.[key] ?? "";
     badge.querySelector("small").textContent = pipelineStatus(key, state, step, committed);
   }
@@ -380,6 +381,7 @@ function buildMatrix() {
   grid.style.gridTemplateColumns = "135px repeat(" + cycles.length + ",minmax(58px,1fr))";
   grid.append(textNode("strong","Pipeline"));
   cycles.forEach((_,i)=>grid.append(textNode("span","C"+(i+1))));
+  for (const el of grid.children) el.classList.add("matrix-header");
   const groups = new Map();
   trace.steps.forEach((step,index)=>{
     const key = step.instruction || "Sequence";
@@ -415,6 +417,19 @@ function inspectStep(step) {
   const signals = byId("signals").cloneNode(true);
   signals.removeAttribute("id");
   readings.append(signals);
+  const routes = step.routes;
+  if (routes.length) {
+    readings.append(textNode("h3","Propagation order"));
+    for (const phase of [...new Set(routes.map(r=>r.phase))].sort((a,b)=>a-b)) {
+      const list = routes.filter(r=>r.phase===phase);
+      const row = textNode("div","Phase "+(phase+1),"phase-row");
+      for (const kind of new Set(list.map(r=>r.kind))) {
+        const count = list.filter(r=>r.kind===kind).length;
+        row.append(textNode("span",count+" "+kind+" path"+(count===1?"":"s"),"kind-"+kind));
+      }
+      readings.append(row);
+    }
+  }
   for (const cell of byId("matrix").querySelectorAll("button")) {
     const active = cell.dataset.indices.split(",").includes(String(current));
     cell.setAttribute("aria-current",active ? "step" : "false");
@@ -430,6 +445,10 @@ function inspectStep(step) {
 }
 
 function setupWorkbench() {
+  for (const [id,key] of Object.entries({next:"N",previous:"P","next-cycle":"C",play:"Space"})) {
+    byId(id).title = byId(id).textContent.trim()+" ("+key+")";
+  }
+  byId("follow").parentElement.title = "Follow the active signal (G)";
   const inspector = document.querySelector(".inspect");
   const machine = document.querySelector(".machine-state");
   inspector.append(machine);

@@ -279,7 +279,7 @@ button:disabled:hover { background: transparent; }
 .identity,.settings,.instruction,.pickers {display:flex;align-items:center;gap:8px}
 .identity {flex:none;gap:11px}
 .brand {width:30px;color:var(--accent)}
-.identity h1 {font:600 19px/1.2 inherit;font-family:inherit;font-size:19px;font-weight:600;letter-spacing:-.04em}
+.identity h1 {line-height:1.2;font-family:inherit;font-size:19px;font-weight:600;letter-spacing:-.04em}
 .identity p,.program-listing h2,#program-cycle,#pipeline-heading {display:none}
 .instruction {flex:1;gap:18px}
 .pickers {flex-wrap:nowrap;flex-shrink:0}
@@ -394,6 +394,17 @@ button:disabled:hover { background: transparent; }
 }
 @media(prefers-reduced-motion:no-preference){
   button,.signal-focus {transition:color .15s,background-color .15s,stroke .15s,fill .15s}
-  .state-values .changed,.register-toggle.changed {animation:latch .52s ease-out}
+  .state-values [data-changed],.register-toggle[data-changed] {animation:latch .52s ease-out}
   @keyframes latch {from {box-shadow:inset 3px 0 var(--ok);background:var(--selected)}}
 }
+
+#matrix .matrix-header {position:sticky;top:0;z-index:2;background:var(--surface)}
+#matrix strong.matrix-header {z-index:3}
+.phase-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.phase-row span {font:12px var(--mono);color:var(--accent)}
+.phase-row .kind-control {color:var(--control)}
+[data-theme=Studio] .kind-control {color:#7d36a4}
+.minimap:hover {opacity:.28}
+#matrix .warning[title*="Flush"] {color:#fa7979}
+[data-theme=Studio] #matrix .warning[title*="Flush"] {color:#b72121}
+#matrix .warning[title*="Flush"][aria-current=step] {box-shadow:inset 0 -2px currentColor}
