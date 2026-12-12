@@ -252,6 +252,7 @@ function renderStep() {
   byId("step-location").textContent = step.key + " · " + (current - start + 1) + " of " + cycleSteps.length;
   byId("step-count").textContent = "Signal " + (current + 1) + " / " + trace.steps.length;
   byId("signals").replaceChildren(...step.signals.flatMap(([label, value]) => [textNode("dt", label), textNode("dd", value)]));
+  inspectStep(step);
   byId("step-detail").scrollTop = 0;
 
   if (renderedCycle !== step.cycle) {
@@ -296,6 +297,7 @@ function renderStep() {
 }
 
 function showSchematicStep(step = trace.steps[current]) {
+  byId("schematic").classList.toggle("hazard",Boolean(step.hazard));
   viewport.showStep(step, byId("follow").checked);
 }
 
@@ -317,6 +319,7 @@ function selectTrace(name, variant = 0) {
   renderProgramListing();
   byId("step-progress").max = trace.steps.length;
   buildTimeline();
+  buildMatrix();
   seek(0);
 }
 
@@ -367,6 +370,118 @@ function updateCaseOptions(name) {
   }));
   picker.value = "0";
   byId("example-picker").hidden = selected.length < 2;
+}
+
+function buildMatrix() {
+  const grid = byId("matrix");
+  grid.replaceChildren();
+  grid.hidden = !trace.program;
+  if (!trace.program) return;
+  grid.style.gridTemplateColumns = "135px repeat(" + cycles.length + ",minmax(58px,1fr))";
+  grid.append(textNode("strong","Pipeline"));
+  cycles.forEach((_,i)=>grid.append(textNode("span","C"+(i+1))));
+  const groups = new Map();
+  trace.steps.forEach((step,index)=>{
+    const key = step.instruction || "Sequence";
+    if (!groups.has(key)) groups.set(key, cycles.map(()=>[]));
+    groups.get(key)[step.cycle-1].push(index);
+  });
+  for (const [key,row] of groups) {
+    grid.append(textNode("strong",key));
+    row.forEach((indices,i)=>{
+      if (!indices.length) return grid.append(textNode("span","·"));
+      const hazard = indices.find(j=>trace.steps[j].hazard);
+      const forward = indices.find(j=>Object.values(trace.steps[j].forwarding || {}).some(x=>x.pin));
+      const target = hazard ?? forward ?? indices[0];
+      const item = trace.steps[target];
+      const label = hazard !== undefined && /stall|flush/i.test(item.title) ? item.title.match(/stall|flush/i)[0].toUpperCase() :
+        [...new Set(indices.map(j=>trace.steps[j].key))].join("/") + (forward !== undefined ? " ↗" : "");
+      const cell = textNode("button",label);
+      cell.dataset.indices = indices.join(",");
+      cell.classList.toggle("warning",hazard !== undefined || forward !== undefined);
+      cell.title = key+" · Cycle "+(i+1)+" · "+item.title;
+      cell.setAttribute("aria-label",cell.title);
+      cell.onclick = ()=>seek(target,true);
+      grid.append(cell);
+    });
+  }
+}
+
+function inspectStep(step) {
+  const readings = byId("readings");
+  const heading = textNode("h3",step.title);
+  const note = textNode("p",step.instruction || trace.name,"step-location");
+  readings.replaceChildren(note,heading);
+  const signals = byId("signals").cloneNode(true);
+  signals.removeAttribute("id");
+  readings.append(signals);
+  for (const cell of byId("matrix").querySelectorAll("button")) {
+    const active = cell.dataset.indices.split(",").includes(String(current));
+    cell.setAttribute("aria-current",active ? "step" : "false");
+    if (active) {
+      const grid = byId("matrix");
+      const left = cell.getBoundingClientRect().left - grid.getBoundingClientRect().left;
+      if (left < 135) grid.scrollLeft += left-135;
+      else if (left+cell.offsetWidth > grid.clientWidth) grid.scrollLeft += left+cell.offsetWidth-grid.clientWidth;
+      if (cell.offsetTop < grid.scrollTop+26 || cell.offsetTop+cell.offsetHeight > grid.scrollTop+grid.clientHeight)
+        grid.scrollTop = cell.offsetTop-26;
+    }
+  }
+}
+
+function setupWorkbench() {
+  const inspector = document.querySelector(".inspect");
+  const machine = document.querySelector(".machine-state");
+  inspector.append(machine);
+  const tabs = [...byId("tabs").children];
+  tabs.forEach((btn,i)=>btn.onclick=()=>{
+    tabs.forEach(t=>t.setAttribute("aria-pressed",String(t===btn)));
+    inspector.dataset.view = btn.textContent;
+    for (const el of inspector.querySelectorAll(".inspect-current,.cycle-detail")) el.hidden = i!==0;
+    byId("readings").hidden = i!==1;
+    machine.hidden = i<2;
+    machine.querySelector(".pipeline-state").hidden = i!==2;
+    machine.querySelector(".state-readout").hidden = i!==3;
+    machine.querySelector("h2").textContent = i===2 ? "Pipeline registers" : "Machine state";
+    machine.scrollTop = 0;
+  });
+  tabs[0].click();
+  const theme = byId("theme");
+  theme.onchange = ()=> {
+    document.documentElement.dataset.theme = theme.value;
+    try { localStorage.setItem("workbench-style",theme.value); } catch {}
+  };
+  try { theme.value = localStorage.getItem("workbench-style") || "Precision"; } catch {}
+  theme.onchange();
+  byId("colors").onclick = e=>{
+    const original = byId("schematic").classList.toggle("original");
+    e.currentTarget.setAttribute("aria-pressed",String(original));
+  };
+  byId("fullscreen").onclick = async ()=>{
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { byId("expand-diagram").click(); }
+  };
+  const picker = byId("instruction-select"), finder = byId("finder"), query = byId("query");
+  query.oninput = ()=>{
+    const results = [...picker.options].filter(o=>o.text.toLowerCase().includes(query.value.trim().toLowerCase()));
+    byId("matches").replaceChildren(...results.map(o=>{
+      const b = textNode("button",o.text);
+      b.onclick = ()=>{picker.value=o.value; picker.dispatchEvent(new Event("change"));finder.close();};
+      return b;
+    }));
+    if (!results.length) byId("matches").textContent="No matching walkthroughs";
+  };
+  byId("search").onclick = ()=>{query.value="";query.oninput();finder.showModal();query.focus();};
+  byId("close").onclick = ()=>finder.close();
+  query.onkeydown = e=>{if(e.key==="Enter") byId("matches").querySelector("button")?.click();};
+  document.addEventListener("keydown",e=>{
+    if (finder.open || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || e.target.matches("input,select,textarea")) return;
+    if(e.code==="Space" && e.target.matches("button")) return;
+    const action = {Space:"play",Slash:"search",KeyF:"fullscreen",KeyN:"next",KeyP:"previous",KeyC:"next-cycle",KeyG:"follow"}[e.code];
+    if (action) {e.preventDefault();byId(action).click();}
+  });
 }
 
 function setupControls() {
@@ -452,7 +567,7 @@ function setupControls() {
   });
   byId("restart").addEventListener("click", () => seek(0));
   byId("follow").addEventListener("change", () => {
-    if (!byId("follow").checked) return;
+    if (!byId("follow").checked) { byId("fit").click(); return; }
     showSchematicStep();
     updateProgress();
     updateZoom();
@@ -484,6 +599,7 @@ async function initialize() {
       updateZoom();
       updateProgress();
     });
+    viewport.refresh = ()=>{updateZoom();updateProgress();};
     const checkedRoutes = new Set();
     const checkedCells = new Set();
     for (const [name, presets] of Object.entries(examples)) {
@@ -507,6 +623,7 @@ async function initialize() {
       }
     }
     setupControls();
+    setupWorkbench();
     byId("workspace").inert = false;
     byId("instruction").inert = false;
     selectTrace("ADD");

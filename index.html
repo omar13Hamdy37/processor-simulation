@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Signal Workbench — Processor Simulation</title>
-<link rel="stylesheet" href="./styles.css?v=pipeline-registers-1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Inter:wght@400;500;600;700&amp;display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="./styles.css?v=precision-3">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=pipeline-registers-1",
-        "processor-diagram": "./src/schematic.mjs?v=register-wires-1",
-        "processor-trace": "./src/trace.mjs?v=pipeline-registers-1",
+        "processor-app": "./src/app.mjs?v=precision-3",
+        "processor-diagram": "./src/schematic.mjs?v=precision-3",
+        "processor-trace": "./src/trace.mjs?v=precision-3",
         "processor-programs": "./src/programs.mjs?v=hazard-examples-1",
         "#processor-isa": "./src/isa.mjs",
         "#processor-examples": "./src/examples.mjs"
@@ -23,16 +24,16 @@
 <a href="#schematic" class="skip-link">Skip to schematic</a>
 <main class="shell">
   <header class="masthead">
-    <div class="identity"><h1>Signal Workbench</h1><p>CMPS 301 <span>·</span> Team 3</p></div>
+    <div class="identity"><svg class="brand" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="5" width="22" height="22" rx="4"/><path d="M10 1v4m6-4v4m6-4v4M10 27v4m6-4v4m6-4v4M1 10h4m-4 6h4m-4 6h4m22-12h4m-4 6h4m-4 6h4M9 18h5v-6h5v6h4"/></svg><h1>Signal Workbench</h1><p>CMPS 301 <span>·</span> Team 3</p></div>
     <div class="instruction" id="instruction" inert>
         <div class="pickers">
-          <label class="instruction-label">Walkthrough
+          <label class="instruction-label"><span class="sr-only">Walkthrough</span>
             <select id="instruction-select" aria-label="Walkthrough"></select>
           </label>
-          <label class="instruction-label" id="example-picker" hidden>Example
+          <label class="instruction-label" id="example-picker" hidden><span class="sr-only">Example</span>
             <select id="example-select" aria-label="Example"></select>
           </label>
-        </div>
+        <button id="search" title="Find walkthrough (/)" aria-label="Find walkthrough"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button></div>
         <div class="encoding" id="instruction-encoding">
           <strong id="instruction-assembly">ADD R3, R1, R2</strong>
           <code id="instruction-word">0x4B280000</code>
@@ -42,7 +43,10 @@
           <ol id="program-instructions" aria-label="Fixed walkthrough instructions" tabindex="0"></ol>
         </section>
       </div>
+  <div class="settings"><select id="theme" aria-label="Interface style"><option>Precision</option><option>Blueprint</option><option>Studio</option></select>
+  <button id="fullscreen" aria-label="Fullscreen" title="Fullscreen (F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></div>
   </header>
+  <dialog id="finder" aria-label="Choose walkthrough"><div><input id="query" type="search" placeholder="Find an instruction or hazard…" aria-label="Search walkthroughs"><button id="close">Close</button></div><section id="matches"></section></dialog>
   <div class="workspace" id="workspace" inert>
           <div class="command-deck">
             <nav id="stages" class="stages" aria-label="Pipeline stages"></nav>
@@ -61,8 +65,9 @@
               </div>
             </div>
             <div class="diagram-tools">
+              <button id="colors" aria-pressed="false" title="Toggle original schematic colors">Original colors</button>
               <button id="expand-diagram" type="button" aria-label="Expand schematic" aria-pressed="false">Expand</button>
-              <label class="follow"><input id="follow" type="checkbox"> Follow signal</label>
+              <label class="follow"><input id="follow" type="checkbox"> Guided</label>
               <div class="zoom-tools" role="group" aria-label="Schematic zoom">
                 <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
                 <output id="zoom-value" aria-label="Zoom level">100%</output>
@@ -113,9 +118,12 @@
           </div>
           <nav class="cycle-timeline" id="cycle-timeline" aria-label="Jump to clock cycle"></nav>
         </div>
+        <div id="matrix" aria-label="Instruction timeline" hidden></div>
         <dl id="program-cycle" class="program-cycle" aria-label="Selected clock cycle activity" hidden></dl>
       </section>
             <aside class="inspect" aria-labelledby="inspector-heading">
+          <nav id="tabs" aria-label="Inspector views"><button>Explain</button><button>Signals</button><button>Registers</button><button>Machine</button></nav>
+          <div id="readings" hidden></div>
           <div class="inspect-current">
             <div class="inspect-header">
               <h2 id="inspector-heading">Signal inspector</h2>

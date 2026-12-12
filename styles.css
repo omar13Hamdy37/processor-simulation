@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
-  font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  font-family: Geist, "Segoe UI", system-ui, sans-serif;
   font-synthesis: none;
-  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --base: #141715;
   --surface: #1d221f;
   --raised: #292f2a;
@@ -161,7 +161,7 @@ button:disabled:hover { background: transparent; }
 .program-cycle [data-active] dt { color: var(--accent); }
 .program-cycle dd { font: .77rem/1.3 var(--mono); overflow-wrap: anywhere; }
 .program-cycle [data-idle] dd, .program-cycle-note { color: var(--quiet); }
-.program-cycle-note { display: block; margin-top: 2px; font: .77rem/1.35 "Trebuchet MS", "Segoe UI", system-ui, sans-serif; }
+.program-cycle-note { display: block; margin-top: 2px; font: .77rem/1.35 Geist, "Segoe UI", system-ui, sans-serif; }
 
 .inspect { grid-area: inspect; display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); min-width: 0; min-height: 0; height: calc(var(--schematic-height) + 136px); contain: size; }
 .inspect-header, .state-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
@@ -218,7 +218,7 @@ button:disabled:hover { background: transparent; }
 .register-fields > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; padding: 5px 0; border-top: 1px solid var(--line); }
 .register-fields dt, .register-fields dd { font-family: var(--mono); overflow-wrap: anywhere; }
 .register-fields dd { text-align: right; }
-.register-fields small { display: block; margin-top: 2px; color: var(--quiet); font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; }
+.register-fields small { display: block; margin-top: 2px; color: var(--quiet); font-family: Geist, "Segoe UI", system-ui, sans-serif; }
 
 .expanded .command-deck { grid-template-columns: minmax(0, 1fr); grid-template-areas: "diagram" "clock"; }
 .expanded .command-deck > :is(.stages, .inspect) { display: none; }
@@ -253,4 +253,147 @@ button:disabled:hover { background: transparent; }
   .clock-strip { grid-template-columns: minmax(0, 1fr); }
   .clock-title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .boundaries { grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); }
+}
+
+/* Workspace themes */
+:root {
+  --base:#0d1015; --surface:#15191f; --raised:#222933; --canvas:#14171b;
+  --line:#2a303a; --control-line:#384250; --ink:#f2f6fc; --quiet:#aab6c6;
+  --accent:#85bdff; --accent-hover:#a7d1ff; --accent-ink:#081727;
+  --selected:#1b304b; --data:#56baff; --control:#cf98ff; --radius:5px;
+  --warn:#ffbf62; --ok:#50dfae;
+}
+:root[data-theme="Blueprint"] {
+  font-family:"IBM Plex Sans",sans-serif;
+  --base:#051020; --surface:#0a1e36; --raised:#113152; --line:#203d5c;
+  --canvas:#06172a; --control-line:#365678; --accent:#60e5ee; --selected:#103d50; --radius:2px;
+}
+:root[data-theme="Studio"] {
+  font-family:Inter,system-ui,sans-serif; color-scheme:light;
+  --base:#f3f4f7; --surface:#fff; --raised:#e9ecf4; --line:#dce1e9; --control-line:#c3cad7;
+  --ink:#1d2231; --quiet:#505b70; --accent:#4946cc; --accent-hover:#3835ae;
+  --accent-ink:white; --selected:#eaeaff; --warn:#9e4d06; --ok:#007256; --radius:8px;
+}
+.shell {width:100%;padding:0}
+.masthead {display:flex;align-items:center;gap:24px;padding:12px 18px;min-height:64px;border-bottom:1px solid var(--line)}
+.identity,.settings,.instruction,.pickers {display:flex;align-items:center;gap:8px}
+.identity {flex:none;gap:11px}
+.brand {width:30px;color:var(--accent)}
+.identity h1 {font:600 19px/1.2 inherit;font-family:inherit;font-size:19px;font-weight:600;letter-spacing:-.04em}
+.identity p,.program-listing h2,#program-cycle,#pipeline-heading {display:none}
+.instruction {flex:1;gap:18px}
+.pickers {flex-wrap:nowrap;flex-shrink:0}
+.instruction-label {flex:auto}
+.instruction-label select {width:clamp(145px,17vw,265px);font-size:14px;font-weight:500}
+#example-select {width:126px}
+.settings select {padding:0 8px}
+.settings,.diagram-tools,.masthead button {font-size:13px}
+.settings svg,#search svg {display:block;width:17px;height:17px}
+.masthead button {padding:0 9px}
+.program-listing {display:block;min-width:0}
+.program-listing ol {max-height:46px}
+.encoding {font-size:14px}
+.command-deck {border:0;border-radius:0;grid-template-columns:minmax(0,1fr) clamp(310px,25vw,392px);grid-template-areas:"stages inspect" "diagram inspect" "clock inspect";grid-template-rows:auto minmax(265px,1fr) auto}
+.stages {padding:0;gap:0;border-right:1px solid var(--line)}
+.stage {border-radius:0;gap:8px;min-height:48px;font-weight:500}
+.stage-key {font-size:14px}
+.diagram-panel {display:flex;flex-direction:column;min-height:0}
+.diagram-heading {padding:7px 14px;background:var(--base)}
+.diagram-tools {flex-wrap:wrap;gap:8px}
+.diagram-tools button {min-height:32px}
+.diagram-stage {font-size:14px}
+.diagram-tools button[aria-pressed=true],.follow:has(:checked){color:var(--accent)}
+.viewport,.expanded .viewport {height:auto;flex:1;min-height:200px;background-image:radial-gradient(#809bb522 .8px,transparent .9px);background-size:18px 18px}
+.processor-schematic {position:absolute;inset:0}
+.processor-schematic>rect:first-of-type {fill:transparent}
+.viewport:not(.original) #architecture-layer {filter:saturate(.34) brightness(.96)}
+[data-theme=Blueprint] .viewport:not(.original) #architecture-layer {filter:grayscale(1) sepia(.7) hue-rotate(155deg) saturate(1.9)}
+.minimap {position:absolute;bottom:12px;right:12px;width:min(18%,190px);background:#0b0e14ed;border:1px solid #586578;cursor:crosshair}
+.active-wire,.control .active-wire {stroke-opacity:.3}
+.trail {fill:none;stroke:currentColor;stroke-width:2.7;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.control .trail {stroke-width:2}
+.report .trail {opacity:.5}
+.pulse-head {fill:white}
+.landed .pulse-halo {opacity:.13}
+.landed .trail {opacity:.84}
+.signal-focus {stroke:#c5e6ff;stroke-dasharray:none}
+.arrived.latching .signal-focus {fill:#44ffae22;stroke:#4de8af}
+.hazard .signal-focus {stroke:#ffb348}
+.wire-label {fill:white}
+.clock {gap:5px;padding:12px 16px;background:var(--surface)}
+.transport-controls {font-weight:500;font-size:14px}
+.transport-controls button {padding-inline:12px}
+.clock-title h2 {font-size:13px}
+#matrix {position:relative;display:grid;overflow:auto;max-height:116px;scrollbar-width:thin;font:12px var(--mono);border-top:1px solid var(--line);align-items:stretch}
+#matrix>* {display:grid;place-items:center;min-height:26px;padding:3px;border:0;border-radius:0;border-bottom:1px solid var(--line);color:var(--quiet);background:var(--surface)}
+#matrix strong {position:sticky;left:0;z-index:1;justify-content:start;font-weight:500}
+#matrix button:hover {background:var(--raised)}
+#matrix .warning {color:var(--warn)}
+#matrix button[aria-current=step] {background:var(--selected);box-shadow:inset 0 -2px var(--accent);color:var(--ink)}
+#matrix .warning[aria-current=step] {color:var(--warn);box-shadow:inset 0 -2px var(--warn)}
+.inspect {height:auto;grid-template-rows:48px minmax(0,1.22fr) minmax(0,1fr)}
+.inspect:not([data-view=Explain]) {grid-template-rows:48px minmax(0,1fr)}
+#tabs {display:flex;padding:0 8px;border-bottom:1px solid var(--line)}
+#tabs button {flex:1;padding:0 5px;background:none;border:none;border-radius:0;font-size:13px;font-weight:500;color:var(--quiet)}
+#tabs button[aria-pressed=true] {box-shadow:inset 0 -2px var(--accent);color:var(--accent)}
+#tabs button:hover {background:var(--raised)}
+.inspect-current,.cycle-detail,#readings,.machine-state {padding:18px;min-width:0}
+.inspect-header h2,.cycle-detail h3 {font-weight:500;font-size:14px;color:var(--quiet)}
+.step-location {color:var(--accent)}
+.step-detail h3,#readings h3 {font-size:20px;font-weight:600;letter-spacing:-.025em}
+.step-description {font-size:15px;line-height:1.5}
+.signals {padding:6px 12px;font:13px/1.45 var(--mono)}
+.signals dd {color:var(--accent)}
+.trace-step {font-size:14px;padding:9px 6px}
+.trace-step[aria-current=step] {font-weight:500}
+.machine-state,#readings {margin:0;overflow:auto;border:0;scrollbar-width:thin}
+#readings h3 {margin:14px 0}
+.boundaries,.state-values {display:grid;width:100%;grid-template-columns:1fr 1fr;gap:8px}
+.register-fields {grid-template-columns:1fr}
+.register-header {flex-wrap:wrap}
+.state-values>div {background:var(--base);padding:8px}
+#finder {background:var(--surface);color:var(--ink);width:min(92vw,460px);border:1px solid var(--control-line);border-radius:10px;padding:14px}
+#finder::backdrop {background:#030812aa}
+#finder>div {display:flex;gap:8px}
+#query {min-width:0;flex:1;padding:8px;background:var(--base);border:1px solid var(--line);color:var(--ink)}
+#matches {max-height:50vh;overflow:auto;margin-top:12px}
+#matches button {width:100%;text-align:left;border:0;font:14px var(--mono)}
+.expanded .command-deck {grid-template-rows:minmax(320px,1fr) auto}
+@media(min-width:961px){
+  .shell {display:flex;flex-direction:column;height:100dvh}
+  .workspace {flex:1;min-height:0}
+  .command-deck {height:100%}
+}
+@media(max-width:1130px){
+  .masthead {gap:12px}
+  .legend,.encoding code,.stage-name {display:none}
+  .transport-controls button {padding-inline:8px}
+  .transport-meta {gap:5px}
+}
+@media(max-width:960px){
+  .masthead {flex-wrap:wrap;padding:10px;justify-content:space-between}
+  .instruction {order:3;flex:1 1 100%;flex-wrap:wrap;gap:6px}
+  .instruction-label select {width:clamp(125px,38vw,245px)}
+  .command-deck {grid-template-columns:minmax(0,1fr);grid-template-areas:"stages" "diagram" "clock" "inspect";grid-template-rows:auto auto auto auto}
+  .inspect {height:570px;border-top:1px solid var(--line)}
+  .viewport,.expanded .viewport {min-height:clamp(280px,45svh,510px)}
+  .stages {grid-template-columns:repeat(6,1fr)}
+  .stage {padding:0;min-width:0;min-height:40px}
+  .clock {padding:9px}
+  .diagram-heading {padding:7px}
+}
+@media(max-width:560px){
+  .identity h1 {font-size:16px}
+  .brand {width:22px}
+  .identity,.settings {gap:4px}
+  .settings select {padding:0 3px}
+  .transport-controls button {font-size:12px;padding-inline:5px}
+  .transport-controls {gap:4px}
+  #play {min-width:52px}
+  .minimap {width:26%}
+}
+@media(prefers-reduced-motion:no-preference){
+  button,.signal-focus {transition:color .15s,background-color .15s,stroke .15s,fill .15s}
+  .state-values .changed,.register-toggle.changed {animation:latch .52s ease-out}
+  @keyframes latch {from {box-shadow:inset 3px 0 var(--ok);background:var(--selected)}}
 }

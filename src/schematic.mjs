@@ -40,12 +40,39 @@ export class SchematicViewport {
     this.svg.append(this.reportLayer);
     this.overlay = svgElement("g", { "pointer-events": "none", "aria-hidden": "true", "data-simulation-overlay": "" });
     this.svg.append(this.overlay);
-    this.host.replaceChildren(this.svg);
+    this.svg.querySelector(":scope > g").id = "architecture-layer";
+    this.map = svgElement("svg",{viewBox:this.base.join(" "),class:"minimap","aria-hidden":"true"});
+    this.frame = svgElement("rect",{fill:"#66baff33",stroke:"#91d0ff","stroke-width":45});
+    this.map.append(svgElement("use",{href:"#architecture-layer"}),this.frame);
+    this.map.addEventListener("pointerdown",e=>{
+      e.stopPropagation();
+      const p = new DOMPoint(e.clientX,e.clientY).matrixTransform(this.map.getScreenCTM().inverse());
+      const [,,w,h]=this.box;
+      this.setBox([p.x-w/2,p.y-h/2,w,h]);
+      this.onNavigate();
+    });
+    this.host.replaceChildren(this.svg,this.map);
     this.fit();
     this.connectPanAndZoom();
   }
 
+  glide(target) {
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches) return this.setBox(target);
+    const from = this.box, start = performance.now();
+    const frame = now=>{
+      const t = Math.min(1,Math.max(0,(now-start)/320));
+      this.setBox(target.map((v,i)=>from[i]+(v-from[i])*t*t*(3-2*t)));
+      this.refresh?.();
+      if(t<1) this.camera=requestAnimationFrame(frame);
+    };
+    cancelAnimationFrame(this.camera);
+    this.camera=requestAnimationFrame(frame);
+  }
+
   setBox(box) {
+    cancelAnimationFrame(this.camera);
+    this.map.style.display = box[2] < this.base[2]*.92 ? "block" : "none";
+    ["x","y","width","height"].forEach((name,i)=>this.frame.setAttribute(name,box[i]));
     this.box = box;
     this.svg.setAttribute("viewBox", box.join(" "));
     this.host.dataset.zoom = this.zoomPercent();
@@ -164,6 +191,7 @@ export class SchematicViewport {
 
   showStep(step, follow) {
     this.overlay.replaceChildren();
+    this.overlay.classList.toggle("latching",Boolean(step.clockEdge) || /latch|write back/i.test(step.title));
     this.pulses = [];
     this.phases = step.phases;
     const labelLayer = svgElement("g", { "data-wire-labels": "" });
@@ -192,7 +220,8 @@ export class SchematicViewport {
       const line = svgElement("path", { d, class: "active-wire" });
       const head = svgElement("circle", { r: 0, class: "pulse-head" });
       const halo = svgElement("circle", { r: 0, class: "pulse-halo" });
-      group.append(line, halo, head);
+      const trail = svgElement("path",{d,class:"trail",pathLength:1,"stroke-dasharray":"1 1"});
+      group.append(line,trail, halo, head);
       if (kind === "report") {
         const annotation = reportRoutes[id.slice(7)];
         if (annotation.label) {
@@ -210,7 +239,7 @@ export class SchematicViewport {
         label.textContent = route.label;
         labelLayer.append(label);
       }
-      this.pulses.push({ source: line, length: line.getTotalLength(), group, phase, halo, head, matrix, label });
+      this.pulses.push({ source: line, trail, length: line.getTotalLength(), group, phase, halo, head, matrix, label });
     }
     this.overlay.append(labelLayer);
     if (follow && subjects.length) this.focus(subjects);
@@ -218,15 +247,18 @@ export class SchematicViewport {
 
   movePulses(progress) {
     const radius = Math.max(4, Math.min(19, this.box[2] / 235));
+    this.overlay.classList.toggle("arrived",progress>=.95);
     const time = progress * this.phases;
     const fontSize = this.pulses.some(pulse => pulse.label) ? 12 / this.svg.getScreenCTM().a : 0;
     const labels = [];
-    for (const { source, length, group, phase, head, halo, matrix, label } of this.pulses) {
+    for (const { source, trail, length, group, phase, head, halo, matrix, label } of this.pulses) {
       const active = time >= phase;
       group.style.display = active ? "" : "none";
       if (label) label.style.display = "none";
       if (!active) continue;
       const localProgress = Math.min(1, time - phase);
+      trail.setAttribute("stroke-dashoffset",1-localProgress);
+      group.classList.toggle("landed",localProgress>=.98);
       const point = source.getPointAtLength(length * localProgress);
       for (const [dot, size] of [[halo, radius * 1.9], [head, radius * 0.78]]) {
         dot.setAttribute("cx", point.x);
@@ -271,7 +303,7 @@ export class SchematicViewport {
       this.fit();
       return;
     }
-    this.setBox([(x1 + x2 - width) / 2, (y1 + y2 - height) / 2, width, height]);
+    this.glide([(x1 + x2 - width) / 2, (y1 + y2 - height) / 2, width, height]);
   }
 }
 
