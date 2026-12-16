@@ -379,7 +379,8 @@ function execute1(state, next, events) {
   events.push(event(EX1, ctl.alu === undefined ? "Carry control through EX1" : "Latch the ALU outputs",
     ctl.alu === undefined ? "The instruction has no EX1 ALU work. Its controls and remaining inputs still move into E1/E2." :
       "The next boundary captures the result, control, and other fields used by EX2.",
-    signals, [...dataWires, ...control(359)], cells));
+    signals, phases(ctl.immediate && ctl.b !== "imm" ? [{ ...data(173)[0], until: normalId(169) }] : [],
+      [...dataWires, ...control(359)]), cells));
 }
 
 function branch(state, next, events, slot) {
@@ -530,22 +531,28 @@ function memoryStage(state, next, events) {
     const pc = routePC(3, 266, next.pc);
     events.push(event(MEM, "Load PC from the RAM response", "A valid Port B response requests a redirect. The PC mux selects dout_B on input 3.",
       [["dout_B", hex(request.value)], ["MEM_PC_Load", "1"], ["flush_FD", "1"], ...pc.signals],
-      phases([...forwarding("control", 9), ...control(340)], pc.routes), [262, ...pc.cells]));
+      phases([{ ...forwarding("control", 2)[0], until: forwardingId(9) }],
+        [...forwarding("control", 9), ...control(340)], pc.routes), [262, ...pc.cells]));
   } else if (sel.write) {
-    events.push(event(MEM, "Make the result available for forwarding",
-      sel.wb ? "Port B has returned the loaded word. Input 1 sends it to any waiting instruction." :
-        "Input 0 makes the ALU result available to any waiting instruction. Port B stays idle.",
-      [["MEM forwarding", hex(value)], ["WB_Sel", mux(sel.wb, 1)], ["Source", sel.wb ? "dout_B · ready" : "ALU result"]],
-      [...registerRoutes(writeValueRegister(slot), forwarding("data", sel.wb ? 41 : 38)),
-        ...forwarding("control", 45)], [forwardingId(29)]));
-  }
+    // A shared bus reaches its tap once. Both destinations then see the same word.
+    const buses = [...forwarding("control", 2), ...(sel.wb ? data(263) : [])];
+    const tap = bus => forwardingId(bus.kind === "control" ? 45 : 41);
+    events.push(event(MEM, "Bring the write-back signals to the junctions",
+      sel.wb ? "The registered Port B word and WB_Sel reach their taps before the paths split." :
+        "The E2/M control bus carries WB_Sel to its tap. The ALU result has separate outputs.",
+      [["WB_Sel", mux(sel.wb, 1)], [sel.wb ? "dout_B" : "Result", hex(value)]],
+      buses.map(bus => ({ ...bus, until: tap(bus) })), [302]));
 
-  if (sel.write) {
-    events.push(event(MEM, "Latch the write-back inputs", "M/WB stores the result, destination, and controls for Write-back.",
-      [[sel.wb ? "dout_B" : "Result", hex(value)], ["Rdst", reg(rd)], ["Ctrl[1:0]", packedWB(ctrl)]],
-      [...registerData(writeValueRegister(slot), sel.wb ? 263 : 259), ...registerData(rd, 271),
-        ...forwarding("control", 2)], [sel.wb ? 297 : 296, 256, 303]));
-  } else if (!ctl.pcLoad) {
+    events.push(event(MEM, "Latch the write-back inputs",
+      "M/WB receives the write-back inputs while the MEM mux selects " + (sel.wb ? "dout_B" : "Result") +
+        ". Only a dependent EX1 operand uses this forwarding value.",
+      [["MEM forwarding", hex(value)], ["WB_Sel", mux(sel.wb, 1)],
+        [sel.wb ? "dout_B" : "Result", hex(value)], ["Rdst", reg(rd)], ["Ctrl[1:0]", packedWB(ctrl)]],
+      [...buses.map(bus => ({ ...bus, from: tap(bus) })), ...forwarding("control", 45),
+        ...registerRoutes(writeValueRegister(slot), forwarding("data", sel.wb ? 41 : 38)),
+        ...(sel.wb ? [] : registerData(writeValueRegister(slot), 259)), ...registerData(rd, 271)],
+      [forwardingId(29), sel.wb ? 297 : 296, 256, 303]));
+  } else {
     events.push(event(MEM, "Advance with register write disabled",
       ctl.ram === "write" ? "The memory write already committed in EX2. No register data is selected." :
         "This operation has no Port B read or general-purpose register result.",
@@ -578,9 +585,34 @@ function writeBack(state, next, events) {
 
 const passes = [["MWB", writeBack], ["E2M", memoryStage], ["E1E2", execute2], ["DE1", execute1], ["FD", decode]];
 
+// EX2 taps in physical order along each control bus. Feed the furthest
+// active tap once, then continue the upper bus to E2/M at the latch step.
+const ex2Buses = [
+  [368, [372, 370, 376, 374]],
+  [384, [380, 381, 407, 388, 386, 390, 394]],
+];
+function sequenceEx2Controls(events, start) {
+  const routes = events.slice(start).flatMap(step => step.routes);
+  const active = new Set(routes.map(r => r.id));
+  const inputs = [];
+  for (const [bus, taps] of ex2Buses) {
+    const last = taps.findLast(n => active.has(normalId(n)));
+    if (!last) continue;
+    const until = normalId(last);
+    inputs.push({ ...control(bus)[0], until });
+    const continuation = routes.find(r => r.id === normalId(bus));
+    if (continuation) continuation.from = until;
+  }
+  if (!inputs.length) return;
+  const first = events[start];
+  first.routes = phases(inputs, first.routes);
+  first.phases++;
+}
+
 function runStage(state, next, events, boundary, advance) {
   const start = events.length;
   const result = advance(state, next, events);
+  if (advance === execute2) sequenceEx2Controls(events, start);
   labelEvents(events, start, instructionLabel(state[boundary]));
   return result;
 }
@@ -721,7 +753,7 @@ function systemCycle(state, next, events) {
     events.push(event(IF, "Clear the processor for reset",
       "Reset invalidates the pipeline, clears register and flag state, and sets SP to 0x00000FFF. Unified RAM is retained.",
       [["RESET.IN", "1"], ["SP after edge", hex(next.sp)], ["Valid slots after edge", "0"]],
-      [...forwarding("control", 24), ...control(342, 343, 344, 345, 346)], [299, 2, 40, 125, 181, 254]));
+      phases([...forwarding("control", 24), ...control(342)], control(343, 344, 345, 346)), [299, 2, 40, 125, 181, 254]));
     vectorRequest(state, next, events, true);
   } else if (state.fsm === "INTR_PUSH") {
     const address = wordAddr(state.sp);
@@ -750,7 +782,7 @@ function systemCycle(state, next, events) {
     events.push(event(MEM, resetting ? "Load the reset PC" : "Enter the IRQ handler",
       "The registered vector word becomes PC through input 3. Fetch resumes at this address on the next cycle.",
       [["dout_B", hex(next.pc)], ["Front end after edge", "RUN"], ...pc.signals],
-      phases(forwarding("control", 9), pc.routes), [262, 299, ...pc.cells]));
+      phases([{ ...forwarding("control", 2)[0], until: forwardingId(9) }], forwarding("control", 9), pc.routes), [262, 299, ...pc.cells]));
   }
 }
 

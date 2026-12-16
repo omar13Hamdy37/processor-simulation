@@ -19,6 +19,27 @@ function svgElement(name, attributes) {
   return node;
 }
 
+// Draw.io exports absolute M/L segments with occasional C crossover arcs.
+// Split only a straight segment at the actual origin of its branch.
+export function splitWire(bus, branch, before) {
+  const origin = /^M ([-.0-9]+) ([-.0-9]+)/.exec(branch);
+  if (!origin) throw new Error("Missing branch origin");
+  const [, x, y] = origin;
+  const between = (a, b, n) => Math.min(a, b) < +n && +n < Math.max(a, b);
+  let previous;
+  for (const point of bus.matchAll(/([ML]) ([-.0-9]+) ([-.0-9]+)/g)) {
+    if (previous && point[1] === "L" && previous.index + previous[0].length + 1 === point.index) {
+      const horizontal = previous[3] === y && point[3] === y && between(previous[2], point[2], x);
+      const vertical = previous[2] === x && point[2] === x && between(previous[3], point[3], y);
+      if (horizontal || vertical) {
+        return before ? bus.slice(0, point.index) + "L " + x + " " + y : origin[0] + " " + bus.slice(point.index);
+      }
+    }
+    previous = point;
+  }
+  throw new Error("No bus segment at " + origin[0]);
+}
+
 export class SchematicViewport {
   constructor(host, markup, inventory, onNavigate) {
     this.host = host;
@@ -243,8 +264,13 @@ export class SchematicViewport {
       const group = svgElement("g", { transform, class: "animated-route " + kind, "data-route": id, "data-phase": phase });
       const nativePath = source.getAttribute("d");
       // Trim shared-wire taps and the ReadAddrB overshoot without changing the SVG.
-      const d = endAt ? nativePath.replace(/L [-.0-9]+ [-.0-9]+ L [-.0-9]+ [-.0-9]+$/, "L " + endAt.join(" ")) : nativePath;
+      let d = endAt ? nativePath.replace(/L [-.0-9]+ [-.0-9]+ L [-.0-9]+ [-.0-9]+$/, "L " + endAt.join(" ")) : nativePath;
       if (endAt && d === nativePath) throw new Error("Unable to trim the animated route: " + id);
+      const tap = route.until ?? route.from;
+      if (tap) {
+        const branch = this.elementFor(tap, true).getAttribute("d");
+        d = splitWire(d, branch, Boolean(route.until));
+      }
       const line = svgElement("path", { d, class: "active-wire" });
       const head = svgElement("circle", { r: 0, class: "pulse-head" });
       const halo = svgElement("circle", { r: 0, class: "pulse-halo" });

@@ -1,6 +1,7 @@
+import { splitWire } from "../src/schematic.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createProgramTrace, createTrace } from "../src/trace.mjs";
+import { createProgramTrace, createTrace, examples } from "../src/trace.mjs";
 import { programs } from "../src/programs.mjs";
 
 const normal = number => "NmHi5bf_lsRqVBC_j_y9-" + number;
@@ -113,4 +114,69 @@ test("overlapping stages identify their own instruction and both SWAP destinatio
   assert.equal(find(irq, "Read the reset vector").instruction, "Reset");
   assert.equal(find(irq, "Enter the IRQ handler").instruction, "Hardware IRQ");
   assert.ok(irq.steps.some(step => step.instruction === "HLT @ 0x014"));
+});
+
+test("MEM pulses reach each tap before the mux branch and the M/WB continuation", () => {
+  for (const trace of [...Object.entries(examples).flatMap(([name, presets]) => presets.map((_, i) => createTrace(name, i))),
+    ...Object.values(programs).map(program => createProgramTrace(program))]) {
+    for (const [i, step] of trace.steps.entries()) {
+      if (step.title !== "Latch the write-back inputs") continue;
+      const source = trace.steps[i - 1];
+      assert.equal(source.cycle, step.cycle);
+      assert.equal(source.instruction, step.instruction);
+      const load = step.before.E2M.sel.wb;
+      for (const [bus, branch] of [[forward(2), forward(45)], ...(load ? [[normal(263), forward(41)]] : [])]) {
+        assert.equal(route(source, bus).until, branch);
+        assert.equal(route(step, bus).from, branch);
+        assert.equal(route(step, branch).phase, route(step, bus).phase);
+        assert.ok(!source.routes.some(r => r.id === branch));
+      }
+      assert.ok(step.routes.some(r => r.id === forward(load ? 41 : 38)));
+      assert.ok(!step.routes.some(r => r.id === forward(load ? 38 : 41)));
+    }
+  }
+});
+
+test("an isolated load offers its result but only a dependent EX1 consumes it", () => {
+  for (const name of ["LDD", "POP"]) {
+    const isolated = createTrace(name);
+    const uses = step => step.routes.some(r => [forward(47), forward(48)].includes(r.id));
+    assert.ok(!isolated.steps.some(uses));
+    const { steps } = createProgramTrace(programs[name.toLowerCase()]);
+    const mux = steps.findIndex(s => s.routes.some(r => r.id === forward(41)));
+    const consumer = steps.findIndex(uses);
+    assert.ok(mux >= 0 && consumer > mux);
+    assert.equal(steps[consumer].cycle, steps[mux].cycle);
+    assert.equal(steps[consumer].forwarding.A.value, steps[mux].before.E2M.request.value);
+  }
+});
+
+test("taps split straight SVG segments without discarding bends or crossing arcs", () => {
+  const path = "M 0 0 L 0 20 C 5 20 5 30 0 30 L 0 30 L 0 50 L 200 50";
+  assert.equal(splitWire(path, "M 0 10 L 10 10", true), "M 0 0 L 0 10");
+  assert.equal(splitWire(path, "M 70 50 L 70 90", false), "M 70 50 L 200 50");
+  assert.throws(() => splitWire(path, "M 0 25 L 10 25", true), /No bus segment/);
+});
+
+test("control and immediate branches wait for their sources", () => {
+  for (const [name, presets] of Object.entries(examples)) {
+    for (const i of presets.keys()) {
+      const seen = new Set();
+      for (const step of createTrace(name, i).steps) {
+        for (let phase = 0; phase < step.phases; phase++) {
+          const routes = step.routes.filter(r => r.phase === phase);
+          for (const r of routes) {
+            for (const [bus, branches] of [
+              [173, [169]], [368, [370, 372, 374, 376]], [384, [380, 381, 386, 388, 390, 394, 407]],
+            ]) {
+              if (branches.map(normal).includes(r.id)) assert.ok(seen.has(normal(bus)), name + " " + r.id);
+            }
+            if (r.id === forward(9)) assert.ok(seen.has(forward(2)), name);
+          }
+          for (const r of routes) seen.add(r.id);
+        }
+        if (step.clockEdge) seen.clear();
+      }
+    }
+  }
 });
