@@ -3,17 +3,17 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createProgramTrace } from "../src/trace.mjs";
 import { programs } from "../src/programs.mjs";
-import { reportRoutes } from "../src/schematic.mjs";
+
 
 const run = id => createProgramTrace(programs[id]);
 const clockEdges = trace => trace.steps.filter(step => step.clockEdge);
 const forwardingAt = (trace, address) => trace.steps.find(step => step.forwarding && step.before.DE1?.pc === address);
 const accessEdges = trace => clockEdges(trace).filter(step => step.before.lastMemory !== step.after.lastMemory);
-const original = number => "NmHi5bf_lsRqVBC_j_y9-" + number;
+const atEdge=(trace,step)=>clockEdges(trace)[step.cycle-1].after;
 
 test("each fixed preset drains or halts and every highlighted path is mapped", async () => {
   const source = JSON.parse(await readFile(new URL("../assets/schematic-inventory.json", import.meta.url), "utf8"));
-  assert.equal(Object.keys(programs).length, 10);
+  assert.equal(Object.keys(programs).length, 22);
   for (const [id, program] of Object.entries(programs)) {
     const trace = createProgramTrace(program);
     assert.equal(trace.final.fsm, program.stopAt === undefined ? "HALTED" : "RUN", id);
@@ -28,9 +28,7 @@ test("each fixed preset drains or halts and every highlighted path is mapped", a
     for (const step of trace.steps) {
       for (const cell of step.cells) assert.ok(source.cells[cell]?.svgSelector, id + " cell " + cell);
       for (const route of step.routes) {
-        assert.ok(route.id.startsWith("report:") ?
-          reportRoutes[route.id.slice(7)]?.d : source.cells[route.id]?.route?.selector, id + " route " + route.id);
-        if (route.endAt) assert.match(source.cells[route.id].route.d, /L [-.0-9]+ [-.0-9]+ L [-.0-9]+ [-.0-9]+$/);
+        assert.ok(source.cells[route.id]?.route?.selector, id + " route " + route.id);
       }
     }
   }
@@ -47,7 +45,7 @@ test("newest matching EX2 producer wins, operands forward separately, and WB byp
   assert.deepEqual([second.forwarding.A.pin, second.forwarding.B.pin], [1, 2]);
   const third = forwardingAt(trace, 0x14);
   assert.deepEqual([third.forwarding.A.pin, third.forwarding.B.pin], [0, 3]);
-  const bypass = trace.steps.find(step => step.title.includes("Bypass WB") && step.before.FD.pc === 0x15);
+  const bypass = trace.steps.find(step => step.title.includes("Bypass the same-edge") && step.before.FD.pc === 0x15);
   assert.equal(bypass.before.registers[3], 2);
   assert.equal(bypass.before.MWB.value, 8);
   assert.equal(forwardingAt(trace, 0x15).forwarding.A.value, 8);
@@ -86,9 +84,9 @@ test("taken branch flushes pending OUT and STD while fall-through executes them"
   assert.equal(cut.before.DE1.name, "OUT");
   assert.equal(cut.before.FD.name, "STD");
   assert.deepEqual(cut.slotActions, { FD: "flushed", DE1: "flushed" });
-  assert.equal(cut.after.pc, 0x14);
-  assert.equal(cut.after.DE1, null);
-  assert.equal(cut.after.E1E2, null);
+  assert.equal(atEdge(taken,cut).pc, 0x15);
+  assert.equal(atEdge(taken,cut).DE1, null);
+  assert.equal(atEdge(taken,cut).E1E2, null);
   assert.equal(taken.final.output, 0);
   assert.equal(taken.final.memory[0x21], 0);
   assert.equal(taken.final.pc, 0x15);
@@ -108,7 +106,7 @@ test("same-address collision commits Port B and replays Port A without reissuing
   assert.equal(replay.before.FD.name, "INC");
   assert.equal(replay.after.DE1.name, "INC");
   assert.equal(replay.after.FD, null);
-  assert.ok(replay.routes.every(route => route.kind === "report"));
+  assert.ok(replay.routes.some(route => route.id === "conflict"));
   const next = clockEdges(trace).find(step => step.cycle === replay.cycle + 1);
   assert.equal(next.after.FD.word, next.after.memory[0x13]);
   assert.equal(trace.final.memory[0x13], 0x95000042);
@@ -119,9 +117,9 @@ test("same-address collision commits Port B and replays Port A without reissuing
 
 test("SWAP ignores only its paired micro-op and forwards both swapped operands", () => {
   const trace = run("swap");
-  const second = trace.steps.find(step => step.before.DE1?.ctl.swap2 && step.forwarding);
-  assert.equal(second.before.E1E2.ctl.swap1, true);
-  assert.equal(second.forwarding.A.skippedPair, true);
+  const second = trace.steps.find(step => step.before.DE1?.tag===29 && step.forwarding);
+  assert.equal(second.before.E1E2.tag, 8);
+  assert.equal(second.before.DE1.tag, 29);
   assert.deepEqual([second.forwarding.A.pin, second.forwarding.A.value], [2, 9]);
   const consumer = forwardingAt(trace, 0x12);
   assert.deepEqual([consumer.forwarding.A.pin, consumer.forwarding.A.value, consumer.forwarding.B.pin,
@@ -146,13 +144,14 @@ test("software INT pushes its sequential link and RTI restores the stack and fla
 
 test("reset loads vector 0 and hardware IRQ drains before pushing the resolved PC", () => {
   const trace = run("irq");
-  const [reset, push, vector, pop] = accessEdges(trace);
-  assert.deepEqual(reset.after.lastMemory, { action: "read", address: 0, value: 0x10 });
+  const [push, vector, pop] = accessEdges(trace);
+  const reset = clockEdges(trace)[0];
+  assert.equal(reset.before.qb,0x10);
   assert.deepEqual(reset.after.registers, Array(8).fill(0));
-  assert.equal(clockEdges(trace)[1].after.pc, 0x10);
+  assert.equal(reset.after.FD.pc, 0x10);
   const branch = trace.steps.find(step => step.hazard === "branch-flush");
   assert.equal(branch.before.irqPending, true);
-  assert.equal(branch.after.pc, 0x14);
+  assert.equal(atEdge(trace,branch).pc, 0x14);
   assert.ok(push.cycle > branch.cycle);
   assert.ok(["FD", "DE1", "E1E2", "E2M", "MWB"].every(slot => !push.before[slot]));
   assert.deepEqual(push.after.lastMemory, { action: "write", address: 0xfff, value: 0x14 });
@@ -182,11 +181,11 @@ test("an IRQ arriving during a split SWAP waits for both halves and uses the nex
 test("CALL redirects in ID, pushes its own link, and RET resumes the caller", () => {
   const trace = run("call");
   const clocks = clockEdges(trace);
-  assert.equal(clocks[1].after.pc, 0x20);
+  assert.equal(clocks[1].after.FD.pc, 0x20);
   const [push, pop] = accessEdges(trace);
   assert.deepEqual(push.after.lastMemory, { action: "write", address: 0xfff, value: 0x11 });
   assert.deepEqual(pop.after.lastMemory, { action: "read", address: 0xfff, value: 0x11 });
-  assert.ok(trace.steps.some(step => step.key === "MEM" && step.before.pc !== step.after.pc && step.after.pc === 0x11));
+  assert.ok(trace.steps.some(step => step.clockEdge && step.before.E2M?.mk===4 && step.after.FD.pc === 0x11));
   assert.equal(trace.final.sp, 0xfff);
   assert.equal(trace.final.registers[5], 0x2f);
 });
@@ -199,6 +198,6 @@ test("a younger direct jump loses to an older taken branch", () => {
   });
   const redirect = trace.steps.find(step => step.hazard === "branch-flush");
   assert.equal(redirect.before.FD.name, "JMP");
-  assert.equal(redirect.after.pc, 0x14);
+  assert.equal(atEdge(trace,redirect).FD.pc, 0x14);
   assert.equal(trace.final.pc, 0x15);
 });

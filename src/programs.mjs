@@ -1,3 +1,4 @@
+import { images } from "#processor-images";
 import { encodeInstruction } from "#processor-isa";
 
 const register = number => "R" + number;
@@ -109,8 +110,8 @@ export const programs = {
       row(0x30, "INC", { rd: 6 }), row(0x31, "RTI"),
     ],
     reset: true,
-    irqCycle: 6,
+    irqCycle: 3,
     seed: { registers: { 7: 0xab }, memory: { 0: 0x10, 1: 0x30 } },
   },
+  ...images,
 };
-

@@ -1,7 +1,7 @@
 {
   "private": true,
   "imports": {
-    "#processor-isa": "./src/isa.mjs",
+    "#processor-kinds": "./src/kinds.mjs", "#processor-core": "./src/core.mjs", "#processor-images": "./src/images.mjs", "#processor-isa": "./src/isa.mjs",
     "#processor-examples": "./src/examples.mjs"
   }
 }

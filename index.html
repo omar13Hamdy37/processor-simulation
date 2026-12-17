@@ -4,18 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Signal Workbench — Processor Simulation</title>
+<link rel="icon" href="data:,">
+<title>Signal Workbench — T3-S2.2 Static</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Inter:wght@400;500;600;700&amp;display=swap" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="./styles.css?v=precision-4">
+<link rel="stylesheet" href="./styles.css?v=t3s22-1">
 <script type="importmap">
     {
       "imports": {
-        "processor-app": "./src/app.mjs?v=precision-4",
-        "processor-diagram": "./src/schematic.mjs?v=mem-taps-1",
-        "processor-trace": "./src/trace.mjs?v=mem-taps-1",
-        "processor-programs": "./src/programs.mjs?v=hazard-examples-1",
-        "#processor-isa": "./src/isa.mjs",
-        "#processor-examples": "./src/examples.mjs"
+        "processor-app": "./src/app.mjs?v=t3s22-1",
+        "processor-diagram": "./src/schematic.mjs?v=t3s22-1",
+        "processor-trace": "./src/trace.mjs?v=t3s22-1",
+        "processor-programs": "./src/programs.mjs?v=t3s22-1",
+        "#processor-kinds": "./src/kinds.mjs", "#processor-core": "./src/core.mjs?v=t3s22-1", "#processor-images": "./src/images.mjs?v=t3s22-1", "#processor-isa": "./src/isa.mjs?v=t3s22-1",
+        "#processor-examples": "./src/examples.mjs?v=t3s22-1"
       }
     }
   </script>
@@ -24,7 +25,7 @@
 <a href="#schematic" class="skip-link">Skip to schematic</a>
 <main class="shell">
   <header class="masthead">
-    <div class="identity"><svg class="brand" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="5" width="22" height="22" rx="4"/><path d="M10 1v4m6-4v4m6-4v4M10 27v4m6-4v4m6-4v4M1 10h4m-4 6h4m-4 6h4m22-12h4m-4 6h4m-4 6h4M9 18h5v-6h5v6h4"/></svg><h1>Signal Workbench</h1><p>CMPS 301 <span>·</span> Team 3</p></div>
+    <div class="identity"><svg class="brand" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="5" width="22" height="22" rx="4"/><path d="M10 1v4m6-4v4m6-4v4M10 27v4m6-4v4m6-4v4M1 10h4m-4 6h4m-4 6h4m22-12h4m-4 6h4m-4 6h4M9 18h5v-6h5v6h4"/></svg><h1>Signal Workbench</h1><p>T3-S2.2 · Static</p></div>
     <div class="instruction" id="instruction" inert>
         <div class="pickers">
           <label class="instruction-label"><span class="sr-only">Walkthrough</span>
@@ -61,7 +62,8 @@
               <div class="legend" aria-label="Signal colors">
                 <span><i class="legend-dot data-dot"></i>Data</span>
                 <span><i class="legend-dot control-dot"></i>Control</span>
-                <span id="report-legend" hidden><i class="legend-dot report-dot"></i>Report overlay</span>
+                <span><i class="legend-dot forward-dot"></i>Forward</span>
+                <span><i class="legend-dot redirect-dot"></i>Redirect / reset</span>
               </div>
             </div>
             <div class="diagram-tools">
@@ -94,6 +96,7 @@
             <button type="button" id="previous">Previous</button>
             <button type="button" id="next">Next signal</button>
             <button type="button" id="next-cycle">Next cycle</button>
+            <button type="button" id="finish" title="Show final machine state (End)" aria-label="Show final machine state"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 2l9 6-9 6zM12 2h2v12h-2z"/></svg></button>
           </div>
           <div class="transport-meta">
             <label class="speed">Speed
@@ -102,7 +105,7 @@
                 <option value="1" selected>1×</option>
                 <option value="1.5">1.5×</option>
                 <option value="2">2×</option>
-                <option value="3">3×</option>
+                <option value="3">3×</option><option value="8">8×</option><option value="20">20×</option>
               </select>
             </label>
             <div class="progress-row">
@@ -118,6 +121,7 @@
           </div>
           <nav class="cycle-timeline" id="cycle-timeline" aria-label="Jump to clock cycle"></nav>
         </div>
+        <div class="metrics" id="metrics" aria-label="Program statistics after the last committed edge" hidden></div>
         <div id="matrix" aria-label="Instruction timeline" hidden></div>
         <dl id="program-cycle" class="program-cycle" aria-label="Selected clock cycle activity" hidden></dl>
       </section>

@@ -73,6 +73,7 @@ function stateValues(state) {
     values.push(["shadow-state", "Shadow Z / N / C", ["Z", "N", "C"].map(flag => state.shadow[flag]).join(" / ")]);
   }
   if (trace.program || state.fsm !== "RUN" || trace.opcode === "HLT") values.push(["front-end-state", "Front end", state.fsm]);
+  if (trace.program) values.push(["qb","QB",hex(state.qb)],["handler","Handler active",state.active?"1":"0"]);
   if (state.irqPending) values.push(["irq-pending-state", "IRQ pending", "1"]);
   return values;
 }
@@ -81,7 +82,7 @@ function pipelineStatus(key, state, step, committed) {
   const slot = state[key];
   const action = step.slotActions?.[key];
   const instruction = slot ? instructionLabel(slot, key === "FD" && !slot.secondSwap) : "";
-  if (action === "flushed") return committed ? "Flushed" : "Flush pending · " + instruction;
+  if (action === "flushed" && !committed) return "Flush pending · " + instruction;
   if (action === "bubble") return committed ? "Bubble" : ["Bubble pending", instruction].filter(Boolean).join(" · ");
   if (action === "held" && slot) return "Held · " + instruction;
   return instruction || "Empty";
@@ -92,7 +93,7 @@ function renderRegisterFields(state, step, committed) {
   panel.hidden = !openRegister;
   if (!openRegister) return;
   const { key, label } = openRegister;
-  byId("register-heading").textContent = label + " fields";
+  byId("register-heading").textContent = label + " · " + openRegister.width + " bits";
   byId("register-time").textContent = "Cycle " + step.cycle + (committed ? " · after edge" : " · before edge");
   byId("register-status").textContent = pipelineStatus(key, state, step, committed);
   byId("register-fields").replaceChildren(...pipelineRegisterFields(key, state[key]).map(([name, value, hint]) => {
@@ -141,6 +142,17 @@ function updateState(state, step) {
     output.textContent = value;
     markChange(output.parentElement, committed ? step.before.flags[flag] : value, value);
   }
+  if (trace.program) {
+    const counters = {Retired:"retired",Stalls:"stalls",Forwards:"forwarded",Late:"late",Flushes:"flushes",Replays:"replays",Taken:"taken"};
+    byId("metrics").replaceChildren(...Object.entries(counters).map(([label,key])=>{
+      const item=textNode("span",label+" ");
+      const count=textNode("b",String(state.stats[key]));
+      count.toggleAttribute("data-changed",committed && state.stats[key]!==step.before.stats[key]);
+      item.append(count);
+      item.title=({forwarded:"Forwarded operands, including late data",late:"Loads forwarded to EX2",retired:"Surviving instructions counted in EX2",flushes:"Redirects that canceled occupied slots"})[key]??label;
+      return item;
+    }));
+  }
   updatePipelineRegisters(state, step, committed);
 }
 
@@ -151,7 +163,7 @@ function updateProgress() {
   const { start, end, button } = cycles[step.cycle - 1];
   button.style.setProperty("--cycle-progress", (current - start + fraction) / (end - start + 1));
   updateState(fraction === 1 ? step.after : step.before, step);
-  const status = finished() ? trace.opcode + " complete" : step.clockEdge && fraction === 1 ?
+  const status = finished() ? (trace.program ? trace.cycles+" cycles · done" : trace.opcode+" complete") : step.clockEdge && fraction === 1 ?
     "Clock edge committed" : "Cycle " + step.cycle + " of " + trace.cycles;
   if (byId("playback-status").textContent !== status) byId("playback-status").textContent = status;
 }
@@ -195,16 +207,20 @@ function renderTimeline(cycleNumber) {
 function renderProgramListing() {
   const listing = byId("program-listing");
   listing.hidden = !trace.program;
+  byId("metrics").hidden = !trace.program;
   byId("program-cycle").hidden = !trace.program;
   if (!trace.program) return;
-  const items = trace.code.map(({ address, assembly }) => {
+  const items = trace.code.map(({ address, assembly, word }) => {
     const line = document.createElement("li");
+    line.dataset.address = address;
+    if(word!=null) line.dataset.word=word;
     line.append(textNode("code", hex(address, 3), "program-address"), textNode("code", assembly));
     return line;
   });
   if (trace.replacement) {
     const { address, assembly } = trace.replacement;
     const line = document.createElement("li");
+    line.dataset.address = address;
     line.append(textNode("code", hex(address, 3), "program-address"),
       textNode("code", assembly), textNode("span", "After replay", "program-address"));
     items.push(line);
@@ -243,6 +259,23 @@ function renderStep() {
   const { start, end } = cycles[step.cycle - 1];
   const cycleSteps = trace.steps.slice(start, end + 1);
   renderTimeline(step.cycle);
+  if(trace.program) {
+    const lines=byId("program-instructions");
+    if(step.cycle===1 && current===0) {
+      for(const item of lines.querySelectorAll("[data-word]"))
+        item.lastElementChild.textContent=trace.code.find(row=>row.address===Number(item.dataset.address)).assembly;
+    }
+    const matches=step.pc==null?[]:[...lines.querySelectorAll('[data-address="'+(step.pc&4095)+'"]')];
+    const currentLine=matches.at(-1);
+    if(currentLine?.dataset.word) {
+      const word=step.before.memory[step.pc&4095];
+      currentLine.lastElementChild.textContent=Number(currentLine.dataset.word)===word ?
+        trace.code.find(r=>r.address===(step.pc&4095)).assembly : step.instruction.split(" @")[0]+" · "+hex(word);
+    }
+    for(const line of lines.children) line.toggleAttribute("data-current",line===currentLine);
+    if(currentLine) lines.scrollTop=currentLine.offsetTop-lines.offsetTop;
+    else if(step.cycle===1) lines.scrollTop=0;
+  }
   byId("step-heading").textContent = step.title;
   byId("step-description").textContent = step.detail;
   const showInstruction = trace.program || trace.opcode === "SWAP";
@@ -288,10 +321,11 @@ function renderStep() {
     button.setAttribute("aria-current", key === step.key ? "step" : "false");
     button.classList.toggle("in-cycle", cycleSteps.some(item => item.key === key));
   }
-  byId("report-legend").hidden = !step.routes.some(route => route.kind === "report");
+
   byId("previous").disabled = current === 0;
   byId("next").disabled = finished();
   byId("next-cycle").disabled = finished();
+  byId("finish").disabled = finished();
   showSchematicStep(step);
   updateZoom();
   updateProgress();
@@ -319,6 +353,8 @@ function selectTrace(name, variant = 0) {
   byId("instruction-word").textContent = trace.program ? "" : hex(trace.instruction);
   renderProgramListing();
   byId("step-progress").max = trace.steps.length;
+  if(byId("tabs").lastElementChild.getAttribute("aria-pressed")==="true") byId("tabs").firstElementChild.click();
+  stageButtons.forEach((button,i)=>button.disabled=!trace.steps.some(step=>step.key===stages[i].key));
   buildTimeline();
   buildMatrix();
   seek(0);
@@ -328,7 +364,7 @@ function tick(time) {
   if (!running) return;
   const elapsed = previousTime === undefined ? 0 : Math.min(100, time - previousTime);
   previousTime = time;
-  const stepDuration = duration + (trace.steps[current].phases - 1) * 600;
+  const stepDuration = duration + (trace.steps[current].phases - 1) * 265;
   fraction = Math.min(1, fraction + elapsed * Number(byId("speed").value) / stepDuration);
   updateProgress();
   if (fraction === 1) {
@@ -384,7 +420,7 @@ function buildMatrix() {
   for (const el of grid.children) el.classList.add("matrix-header");
   const groups = new Map();
   trace.steps.forEach((step,index)=>{
-    const key = step.instruction || "Sequence";
+    const key = step.edge ? step.instruction.replace(/ µ[12]/,"")+" · "+step.edge : step.instruction || "Sequence";
     if (!groups.has(key)) groups.set(key, cycles.map(()=>[]));
     groups.get(key)[step.cycle-1].push(index);
   });
@@ -396,7 +432,7 @@ function buildMatrix() {
       const forward = indices.find(j=>Object.values(trace.steps[j].forwarding || {}).some(x=>x.pin));
       const target = hazard ?? forward ?? indices[0];
       const item = trace.steps[target];
-      const label = hazard !== undefined && /stall|flush/i.test(item.title) ? item.title.match(/stall|flush/i)[0].toUpperCase() :
+      const label = item.hazard==="late-data" ? "QB ↗" : item.hazard==="fetch-replay" ? "RETRY" : hazard !== undefined && /stall|flush/i.test(item.title) ? item.title.match(/stall|flush/i)[0].toUpperCase() :
         [...new Set(indices.map(j=>trace.steps[j].key))].join("/") + (forward !== undefined ? " ↗" : "");
       const cell = textNode("button",label);
       cell.dataset.indices = indices.join(",");
@@ -411,6 +447,7 @@ function buildMatrix() {
 
 function inspectStep(step) {
   const readings = byId("readings");
+  readings.scrollTop=0;
   const heading = textNode("h3",step.title);
   const note = textNode("p",step.instruction || trace.name,"step-location");
   readings.replaceChildren(note,heading);
@@ -427,6 +464,8 @@ function inspectStep(step) {
         const count = list.filter(r=>r.kind===kind).length;
         row.append(textNode("span",count+" "+kind+" path"+(count===1?"":"s"),"kind-"+kind));
       }
+      const nets = [...new Set(list.map(route=>viewport.inventory.cells[route.id].bus).filter(Boolean))];
+      if(nets.length) row.append(textNode("code",nets.join(" · "),"net-list"));
       readings.append(row);
     }
   }
@@ -498,7 +537,7 @@ function setupWorkbench() {
   document.addEventListener("keydown",e=>{
     if (finder.open || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || e.target.matches("input,select,textarea")) return;
     if(e.code==="Space" && e.target.matches("button")) return;
-    const action = {Space:"play",Slash:"search",KeyF:"fullscreen",KeyN:"next",KeyP:"previous",KeyC:"next-cycle",KeyG:"follow"}[e.code];
+    const action = {Space:"play",Slash:"search",KeyF:"fullscreen",KeyN:"next",KeyP:"previous",KeyC:"next-cycle",End:"finish",KeyG:"follow"}[e.code];
     if (action) {e.preventDefault();byId(action).click();}
   });
 }
@@ -528,7 +567,8 @@ function setupControls() {
   };
   instruction.replaceChildren(
     makeGroup("Instructions", Object.keys(examples).map(name => [name, name])),
-    makeGroup("Hazards and sequences", Object.entries(programs).map(([key, program]) => ["program:" + key, program.name])),
+    makeGroup("Static VHDL programs", Object.entries(programs).filter(([,p])=>p.rtl).map(([key,p])=>["program:"+key,p.name])),
+    makeGroup("Hazards and sequences", Object.entries(programs).filter(([,p])=>!p.rtl).map(([key, program]) => ["program:" + key, program.name])),
   );
   instruction.value = "ADD";
   updateCaseOptions(instruction.value);
@@ -584,7 +624,17 @@ function setupControls() {
     seek(cycle.start);
     cycle.button.focus({ preventScroll: true });
   });
-  byId("restart").addEventListener("click", () => seek(0));
+  byId("finish").addEventListener("click",()=>{
+    seek(trace.steps.length-1,true);
+    if(byId("workspace").classList.contains("expanded")) byId("expand-diagram").click();
+    byId("tabs").lastElementChild.click();
+    if(window.matchMedia("(max-width:960px)").matches)
+      byId("tabs").scrollIntoView({block:"start"});
+  });
+  byId("restart").addEventListener("click", () => {
+    byId("tabs").firstElementChild.click();
+    seek(0);
+  });
   byId("follow").addEventListener("change", () => {
     if (!byId("follow").checked) { byId("fit").click(); return; }
     showSchematicStep();
@@ -604,7 +654,7 @@ function setupControls() {
 async function getAssets() {
   const embedded = byId("schematic-assets");
   if (embedded) return JSON.parse(embedded.textContent);
-  const [svg, map] = await Promise.all([fetch("./assets/processor.svg"), fetch("./assets/schematic-inventory.json")]);
+  const [svg, map] = await Promise.all([fetch("./assets/processor.svg?v=t3s22-1"), fetch("./assets/schematic-inventory.json?v=t3s22-1")]);
   if (!svg.ok || !map.ok) throw new Error("The schematic or its wire map could not be loaded.");
   const [markup, inventory] = await Promise.all([svg.text(), map.json()]);
   return { markup, inventory };

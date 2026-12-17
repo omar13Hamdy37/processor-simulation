@@ -77,7 +77,7 @@ test("taken branch, fall-through, zero shift and interrupt index variants", () =
     assert.equal(taken.final.pc, 0x24);
     assert.equal(fall.final.pc, 0x11);
     assert.deepEqual(fall.final.flags, fall.steps[0].before.flags);
-    assert.equal(taken.steps.find(step => step.before.pc !== step.after.pc && step.after.pc === 0x24).key, "EX2");
+    assert.equal(taken.steps.find(step => step.before.pc !== step.after.pc && step.after.pc === 0x24).key, "IF");
   }
   for (const key of ["SHL", "SHR"]) {
     const zero = createTrace(key, 1);
@@ -92,7 +92,7 @@ test("stage timing, SWAP overlap, and the two INT Port B operations", () => {
   const swap = createTrace("SWAP");
   const swapEdges = edges(swap);
   assert.ok(swapEdges[1].FD?.secondSwap);
-  assert.ok(swapEdges[2].DE1?.ctl.swap2 && swapEdges[2].E1E2?.ctl.swap1);
+  assert.ok(swapEdges[2].DE1?.tag===29 && swapEdges[2].E1E2?.tag===8);
   assert.deepEqual(swapEdges[4].registers.slice(1, 3), [5, 7]);
   assert.deepEqual(swapEdges[5].registers.slice(1, 3), [7, 7]);
   assert.deepEqual(swapEdges[6].registers.slice(1, 3), [7, 5]);
@@ -100,7 +100,7 @@ test("stage timing, SWAP overlap, and the two INT Port B operations", () => {
   const interrupt = edges(createTrace("INT"));
   assert.equal(interrupt[3].memory[0xfff], 0x11);
   assert.equal(interrupt[3].E2M, null);
-  assert.ok(interrupt[3].E1E2?.intSecond);
+  assert.ok(interrupt[3].E1E2?.tag===30);
   assert.equal(interrupt[4].lastMemory.action, "read");
   assert.equal(interrupt[4].lastMemory.address, 2);
   assert.equal(interrupt[4].pc, 0x11);
@@ -119,7 +119,7 @@ test("stage timing, SWAP overlap, and the two INT Port B operations", () => {
 
 test("all trace variants point to verified SVG wires and activate the right selectors", async () => {
   const { cells } = JSON.parse(await readFile(new URL("../assets/schematic-inventory.json", import.meta.url), "utf8"));
-  const prefix = "NmHi5bf_lsRqVBC_j_y9-";
+  const prefix = "";
   const paths = trace => new Set(trace.steps.flatMap(step => step.routes.map(route => route.id)));
   for (const [name, variants] of Object.entries(examples)) {
     for (const index of variants.keys()) {
@@ -134,18 +134,18 @@ test("all trace variants point to verified SVG wires and activate the right sele
     for (const id of included) assert.ok(actual.has(prefix + id), name + " should use " + id);
     for (const id of excluded) assert.ok(!actual.has(prefix + id), name + " should omit " + id);
   };
-  routes("LDD", [213, 380, 286], [381, 285]);
-  routes("STD", [213, 381, 196], [380, 286]);
+  routes("LDD", [213, 380, "f41"], [381, "f38"]);
+  routes("STD", [213, 381, 196], [380, "f41"]);
   routes("PUSH", [215, 381], [216, 380]);
-  routes("POP", [216, 380, 286], [215, 381]);
+  routes("POP", [216, 380, "f41"], [215, 381]);
   routes("JZ", [249, 244], [], 0);
   routes("JZ", [386, 231], [249, 244], 1);
   routes("JMP", [96, 320], [249, 266]);
-  routes("RET", [216, 266], [233, 286]);
-  routes("RTI", [216, 266, 233], [286]);
-  routes("INT", [215, 219, 380, 381, 266, 390], [286]);
-  routes("CMP", [164, 229], [275, 285, 286]);
-  routes("IN", [179, 285], [195, 380]);
-  routes("OUT", [195, 225], [179, 285, 381]);
+  routes("RET", [216, 266], [233, "f41"]);
+  routes("RTI", [216, 266, 233], ["f41"]);
+  routes("INT", [215, 219, 380, 381, 266, 390], ["f41"]);
+  routes("CMP", [164, 229], [275, "weRF", "f41"]);
+  routes("IN", [179, "f38"], [195, 380]);
+  routes("OUT", [195, 225], [179, "weRF", 381]);
 });
 

@@ -1,43 +1,9 @@
 const svgNS = "http://www.w3.org/2000/svg";
 
-// Supplemental logical connections from the Phase 1 report. These are drawn on
-// the animation layer and never modify the verified draw.io base diagram.
-export const reportRoutes = {
-  "collision-a": { d: "M 1587 1980 H 1500 V 1850 H 1400", label: "Report · address comparator", x: 1200, y: 1839 },
-  "collision-b": { d: "M 1977 1850 V 1825 H 1460 V 1865 H 1400" },
-  "collision-we": { d: "M 2287 1850 V 1810 H 1435 V 1880 H 1400" },
-  "collision-hold": { d: "M 1400 1865 H 1000 V 1760 H 812 V 1415" },
-  "irq-pc-write": { d: "M 677 840 H 705 V 1835 H 1877 V 1860", label: "Report · live PC → din_B", x: 1035, y: 1853 },
-  "ex2-override": { d: "M 807 1405 H 847 V 1770 H 3777 V 450 H 3907", label: "Report · FSM override", x: 2800, y: 1758 },
-  "pipeline-empty": { d: "M 5607 1540 V 1790 H 820 V 1425 H 807", label: "Report · pipeline occupancy → FSM", x: 2580, y: 1811 },
-  "redirect-kill": { d: "M 5407 780 H 5480 V 1695 H 4610 V 1330", label: "Report · EX2 side-effect inhibit", x: 4635, y: 1681 },
-};
-
 function svgElement(name, attributes) {
   const node = document.createElementNS(svgNS, name);
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   return node;
-}
-
-// Draw.io exports absolute M/L segments with occasional C crossover arcs.
-// Split only a straight segment at the actual origin of its branch.
-export function splitWire(bus, branch, before) {
-  const origin = /^M ([-.0-9]+) ([-.0-9]+)/.exec(branch);
-  if (!origin) throw new Error("Missing branch origin");
-  const [, x, y] = origin;
-  const between = (a, b, n) => Math.min(a, b) < +n && +n < Math.max(a, b);
-  let previous;
-  for (const point of bus.matchAll(/([ML]) ([-.0-9]+) ([-.0-9]+)/g)) {
-    if (previous && point[1] === "L" && previous.index + previous[0].length + 1 === point.index) {
-      const horizontal = previous[3] === y && point[3] === y && between(previous[2], point[2], x);
-      const vertical = previous[2] === x && point[2] === x && between(previous[3], point[3], y);
-      if (horizontal || vertical) {
-        return before ? bus.slice(0, point.index) + "L " + x + " " + y : origin[0] + " " + bus.slice(point.index);
-      }
-    }
-    previous = point;
-  }
-  throw new Error("No bus segment at " + origin[0]);
 }
 
 export class SchematicViewport {
@@ -54,11 +20,6 @@ export class SchematicViewport {
     this.svg.setAttribute("role", "img");
     this.svg.setAttribute("aria-label", "Team 3 processor schematic with six pipeline stages");
     this.base = inventory.svg.viewBox;
-    this.reportLayer = svgElement("g", { "pointer-events": "none", "aria-hidden": "true", opacity: "0" });
-    for (const [id, route] of Object.entries(reportRoutes)) {
-      this.reportLayer.append(svgElement("path", { d: route.d, fill: "none", "data-report-wire": id }));
-    }
-    this.svg.append(this.reportLayer);
     this.overlay = svgElement("g", { "pointer-events": "none", "aria-hidden": "true", "data-simulation-overlay": "" });
     this.svg.append(this.overlay);
     this.svg.querySelector(":scope > g").id = "architecture-layer";
@@ -198,15 +159,13 @@ export class SchematicViewport {
   }
 
   elementFor(id, isRoute = false) {
-    if (isRoute && id.startsWith("report:")) {
-      const path = this.reportLayer.querySelector('[data-report-wire="' + id.slice(7) + '"]');
-      if (!path) throw new Error("Report connection unknown: " + id);
-      return path;
-    }
+    this.targets ??= new Map();
+    if(this.targets.has(id)) return this.targets.get(id);
     const record = this.inventory.cells[id];
     const selector = isRoute ? record?.route?.selector : record?.svgSelector;
     const element = selector && this.svg.querySelector(selector);
     if (!element) throw new Error("Schematic target could not be found: " + id);
+    this.targets.set(id,element);
     return element;
   }
 
@@ -257,34 +216,17 @@ export class SchematicViewport {
       this.overlay.append(outline);
     }
     for (const route of step.routes) {
-      const { id, kind, endAt, phase } = route;
+      const { id, kind, phase } = route;
       const source = this.elementFor(id, true);
       const matrix = this.relativeMatrix(source);
       const transform = "matrix(" + [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(" ") + ")";
       const group = svgElement("g", { transform, class: "animated-route " + kind, "data-route": id, "data-phase": phase });
-      const nativePath = source.getAttribute("d");
-      // Trim shared-wire taps and the ReadAddrB overshoot without changing the SVG.
-      let d = endAt ? nativePath.replace(/L [-.0-9]+ [-.0-9]+ L [-.0-9]+ [-.0-9]+$/, "L " + endAt.join(" ")) : nativePath;
-      if (endAt && d === nativePath) throw new Error("Unable to trim the animated route: " + id);
-      const tap = route.until ?? route.from;
-      if (tap) {
-        const branch = this.elementFor(tap, true).getAttribute("d");
-        d = splitWire(d, branch, Boolean(route.until));
-      }
+      const d = source.getAttribute("d");
       const line = svgElement("path", { d, class: "active-wire" });
       const head = svgElement("circle", { r: 0, class: "pulse-head" });
       const halo = svgElement("circle", { r: 0, class: "pulse-halo" });
       const trail = svgElement("path",{d,class:"trail",pathLength:1,"stroke-dasharray":"1 1"});
       group.append(line,trail, halo, head);
-      if (kind === "report") {
-        const annotation = reportRoutes[id.slice(7)];
-        if (annotation.label) {
-          const label = svgElement("text", { x: annotation.x, y: annotation.y, class: "report-wire-label" });
-          label.textContent = annotation.label;
-          group.append(label);
-          subjects.push(label);
-        }
-      }
       this.overlay.append(group);
       subjects.push(line);
       const label = route.label ?

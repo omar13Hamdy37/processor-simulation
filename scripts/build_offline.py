@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build():
     html = (ROOT / "index.html").read_text(encoding="utf-8-sig")
+    html = re.sub(r'<link [^>]*fonts[.]googleapis[.]com[^>]*>', '', html)
     css = (ROOT / "styles.css").read_text(encoding="utf-8-sig")
     loader = re.compile(r'<script type="importmap">\s*(.*?)\s*</script>', re.S)
     source_map = json.loads(loader.search(html)[1])
@@ -26,6 +27,7 @@ def build():
             "cells": {
                 identifier: {
                     "svgSelector": cell["svgSelector"],
+                    "bus": cell.get("bus"),
                     "route": {"selector": cell["route"]["selector"]} if cell.get("route") else None,
                 }
                 for identifier, cell in inventory["cells"].items()

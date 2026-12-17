@@ -1,0 +1,13 @@
+program,build,N,cycles,haltEX2,drain,loadStall,lateData,replay,mispredict,out
+aliasLoop1,final,50,70,73,75,0,0,0,10,0
+base00,final,4,5,8,10,1,1,0,0,2147483647
+collision,final,7,8,11,13,0,0,1,0,66
+D06,final,8,8,11,13,0,0,0,0,0
+D20,final,5,7,10,12,0,0,0,1,1
+D23,final,8,10,13,15,0,0,0,0,9
+D27,final,7,7,10,12,0,3,0,0,37
+integration,final,37,78,81,83,0,0,0,1,1
+irq_boot_1,final,5,11,14,16,0,0,0,0,1
+irq_taken_5,final,7,17,20,22,0,0,0,1,1
+irq_taken_6,final,7,19,22,24,0,0,0,1,1
+replayJump,final,7,8,11,13,0,0,1,0,66

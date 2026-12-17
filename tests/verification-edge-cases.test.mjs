@@ -63,8 +63,9 @@ test("taken branch releases HOLD from each wrong-path serializing opcode", () =>
     const flush = trace.steps.find(step => step.hazard === "branch-flush");
     assert.equal(flush.before.fsm, "HOLD", name);
     assert.equal(flush.before.DE1.name, name);
-    assert.equal(flush.after.fsm, "RUN", name);
-    assert.equal(flush.after.pc, 0x18, name);
+    const edge=trace.steps.find(e=>e.cycle===flush.cycle && e.clockEdge);
+    assert.equal(edge.after.fsm, "RUN", name);
+    assert.equal(edge.after.FD.pc, 0x18, name);
     assert.equal(trace.final.lastMemory, null, name);
     assert.equal(trace.final.registers[5], 42, name);
     assert.equal(trace.final.sp, 0xfff, name);
@@ -77,19 +78,19 @@ test("an older MEM redirect suppresses all same-clock younger EX2 and ID side ef
   const start = createProgramTrace(programs.call).steps[0].before;
   for (const name of ["STD", "OUT", "SETC", "PUSH", "INT", "RTI", "JZ", "HLT"]) {
     const state = {
-      ...start, fsm: "HOLD", FD: beforeSlot("JMP", "FD"), DE1: beforeSlot("ADD", "DE1"),
+      ...start, fsm: "HOLD", qb:beforeSlot("RET","E2M").request.value, FD: beforeSlot("JMP", "FD"), DE1: beforeSlot("ADD", "DE1"),
       E1E2: beforeSlot(name, "E1E2"), E2M: beforeSlot("RET", "E2M"), MWB: beforeSlot("LDM", "MWB"),
     };
     const { next, events } = advanceProgramClock(state);
-    assert.equal(next.pc, state.E2M.request.value, name);
+    assert.equal(next.FD.pc, state.E2M.request.value, name);
     assert.equal(next.fsm, "RUN", name);
     assert.equal(next.registers[state.MWB.rd], state.MWB.value, name);
     for (const field of ["sp", "flags", "shadow", "output", "memory", "lastMemory"]) {
       assert.equal(next[field], state[field], name + " " + field);
     }
-    for (const slot of ["FD", "DE1", "E1E2", "E2M"]) assert.equal(next[slot], null, name);
-    assert.deepEqual(events.at(-1).slotActions, { FD: "flushed", DE1: "flushed", E1E2: "flushed" });
-    assert.ok(events.at(-1).routes.some(route => route.id === "report:redirect-kill"));
+    for (const slot of ["DE1", "E1E2", "E2M"]) assert.equal(next[slot], null, name);
+    assert.deepEqual(events.find(e=>e.hazard==="mem-redirect").slotActions, { FD: "flushed", DE1: "flushed", E1E2: "flushed" });
+    assert.ok(events.some(e=>e.routes.some(route => route.id === "memK")));
   }
 });
 
